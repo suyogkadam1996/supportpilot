@@ -1,0 +1,27 @@
+// WHY THIS FILE EXISTS
+// GitHub Codespaces reads this file to build your cloud computer automatically.
+// Anyone who opens the repo gets the exact same setup (Python, Postgres, extensions),
+// so "it works on my machine" problems disappear. Companies call this a "dev container".
+{
+  "name": "SupportPilot",
+
+  // Start two containers described in docker-compose.yml: our app and the database.
+  "dockerComposeFile": "docker-compose.yml",
+  "service": "app",
+  "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
+
+  // Port 8000 is where FastAPI runs. Forwarding it gives you a browser link to the API.
+  "forwardPorts": [8000],
+  "portsAttributes": {
+    "8000": { "label": "SupportPilot API", "onAutoForward": "notify" }
+  },
+
+  // Runs once after the container is built: installs our Python libraries.
+  "postCreateCommand": "pip install -r requirements.txt",
+
+  "customizations": {
+    "vscode": {
+      "extensions": ["ms-python.python", "ms-python.vscode-pylance"]
+    }
+  }
+}

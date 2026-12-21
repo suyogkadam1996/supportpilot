@@ -1,0 +1,38 @@
+# WHY THIS FILE EXISTS
+# Docker Compose starts several containers that work together. We need two:
+#   app -> where your code and terminal live
+#   db  -> PostgreSQL with the pgvector extension (vectors are used from step 2)
+# Running the database in a container means no installation, and you can throw it
+# away and recreate it with fresh test data at any time.
+
+services:
+  app:
+    image: mcr.microsoft.com/devcontainers/python:1-3.12-bookworm
+    volumes:
+      - ../..:/workspaces:cached
+    # Keep the container running so VS Code can attach to it.
+    command: sleep infinity
+    environment:
+      # "db" is the name of the database service below. Compose makes it reachable by that name.
+      DATABASE_URL: postgresql://supportpilot:supportpilot@db:5432/supportpilot
+    depends_on:
+      - db
+
+  db:
+    # Official Postgres 16 image with pgvector already installed.
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      # Local development passwords only. Real secrets never go in git.
+      POSTGRES_USER: supportpilot
+      POSTGRES_PASSWORD: supportpilot
+      POSTGRES_DB: supportpilot
+    volumes:
+      # Keeps data when the codespace stops.
+      - pgdata:/var/lib/postgresql/data
+      # Postgres runs every .sql file in this folder the FIRST time it starts:
+      # that is how our tables and fake data get created automatically.
+      - ../db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+
+volumes:
+  pgdata:

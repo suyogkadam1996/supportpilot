@@ -1,0 +1,8 @@
+# WHY: one list of every library the project needs, so Codespaces and CI install the same versions.
+fastapi>=0.115          # the web API framework
+uvicorn[standard]>=0.30 # the server that runs FastAPI
+openai>=1.50            # client for any OpenAI-compatible API (we point it at Gemini or Groq)
+psycopg[binary]>=3.2    # talks to PostgreSQL
+python-dotenv>=1.0      # reads settings from a .env file
+pytest>=8.0             # runs our tests
+httpx>=0.27             # needed by FastAPI's test client
