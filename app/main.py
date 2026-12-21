@@ -18,12 +18,13 @@ from app.agent import run_agent
 from app.config import get_settings
 from app.db import get_connection
 from app.llm import LLMRouter, LLMUnavailableError
+from app.rag import FastEmbedEmbedder
 from app.tools import make_tool_registry
 
 app = FastAPI(
     title="SupportPilot",
-    description="Agentic customer support for ShopEase (step 1: hand-written agent loop, with provider fallback).",
-    version="0.2.0",
+    description="Agentic customer support for ShopEase (agent loop, provider fallback, policy search with citations).",
+    version="0.3.0",
 )
 
 
@@ -58,6 +59,12 @@ def get_router() -> LLMRouter:
     return LLMRouter(settings.providers, timeout_seconds=settings.llm_timeout_seconds)
 
 
+@lru_cache
+def get_embedder() -> FastEmbedEmbedder:
+    # WHY shared: loading the embedding model takes a few seconds. Load it once, not per request.
+    return FastEmbedEmbedder()
+
+
 @app.get("/health")
 def health() -> dict:
     """WHY: every service has a health check so hosting platforms and monitors know it is alive."""
@@ -72,7 +79,7 @@ def chat(request: ChatRequest) -> ChatResponse:
         raise HTTPException(status_code=500, detail=str(exc))
 
     with get_connection() as conn:
-        tools = make_tool_registry(conn, request.customer_email)
+        tools = make_tool_registry(conn, request.customer_email, get_embedder())
         result = run_agent(
             user_message=request.message,
             tools=tools,

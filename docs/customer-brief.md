@@ -1,7 +1,7 @@
 # Customer brief: ShopEase support
 
-> **Why this file exists:** Forward Deployed Engineers (FDEs) start with the customer's problem, not with code.
-> This one page is what we would agree with the client before building. Every later decision
+> **Why this document exists:** it records who the customer is, what problem we are solving and how success
+> is measured, agreed before any code was written. Every later decision
 > (what to build first, how to test it, when it is "good enough") points back here.
 > ShopEase is a made-up company, so all data in this repo is fake.
 
@@ -54,4 +54,4 @@ An AI support agent that:
 
 - **Budget: free.** Free tiers only while we prove the idea (see `docs/decisions/0001-free-cloud-stack.md`).
 - **Data:** fake data only, because the free Gemini tier may use prompts to improve Google's products.
-- **Hardware:** the developer laptop has 4 GB of RAM, so everything runs in GitHub Codespaces.
+- **Environment:** development runs in GitHub Codespaces, so no local setup is required.

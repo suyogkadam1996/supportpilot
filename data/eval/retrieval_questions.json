@@ -1,0 +1,22 @@
+[
+  {"question": "Can I send back a pan I don't like?", "expected": "returns > Return window"},
+  {"question": "How many days do I have to return something?", "expected": "returns > Return window"},
+  {"question": "Can I return towels I already opened?", "expected": "returns > Items that cannot be returned"},
+  {"question": "Do I have to pay for the return label?", "expected": "returns > Return shipping costs"},
+  {"question": "How long until I get my money back?", "expected": "refunds > When you get your refund"},
+  {"question": "Can you refund to a different card?", "expected": "refunds > How the refund is paid"},
+  {"question": "When will my parcel arrive?", "expected": "delivery > Delivery times"},
+  {"question": "Is shipping free?", "expected": "delivery > Delivery costs"},
+  {"question": "My parcel hasn't arrived after a week", "expected": "delivery > Late or missing parcels"},
+  {"question": "My glass bowl arrived smashed", "expected": "damaged-items > Broken glass and ceramics"},
+  {"question": "I received the wrong item", "expected": "damaged-items > Reporting a problem"},
+  {"question": "The coating on my pan is peeling after a year", "expected": "warranty > Legal guarantee"},
+  {"question": "Can I pay with cash on delivery?", "expected": "orders-and-payments > Payment methods"},
+  {"question": "I was charged twice", "expected": "orders-and-payments > Double or wrong charges"},
+  {"question": "How do I cancel my order?", "expected": "orders-and-payments > Cancelling an order"},
+  {"question": "Do gift cards expire?", "expected": "gift-cards > Validity"},
+  {"question": "Please delete my account", "expected": "privacy-and-account > Getting or deleting your data"},
+  {"question": "Do you have a shop in Berlin?", "expected": null},
+  {"question": "What's the weather tomorrow?", "expected": null},
+  {"question": "Can you recommend a good recipe for pasta?", "expected": null}
+]

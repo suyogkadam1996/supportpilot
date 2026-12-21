@@ -4,15 +4,15 @@
 - **Date:** 2026-12-21
 
 > **Why ADRs exist:** An Architecture Decision Record (ADR) is a short note that says what we decided,
-> why, and what we gave up. Teams keep them so a new engineer (or an interviewer) can see the
+> why, and what we gave up. Teams keep them so a new engineer (or a reviewer) can see the
 > reasoning, not just the result. Each important decision in this project gets one.
 
 ## Context
 
 - The project must cost nothing.
-- The development laptop has 4 GB of RAM and no NVIDIA GPU. It cannot run a local LLM, and Docker
-  with Postgres would leave almost no memory for anything else.
-- The project must still look like real company work: an API, a real database, tests and CI.
+- Development must work on low-spec machines (4 GB RAM, no GPU), which rules out running a local LLM
+  or a local database stack.
+- The service must still follow production practice: an API, a real database, automated tests and CI.
 
 ## Decision
 

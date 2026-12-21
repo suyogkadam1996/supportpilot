@@ -18,12 +18,36 @@ from typing import Any, Callable
 
 import psycopg
 
+from app import rag
+
 # ---------------------------------------------------------------------------
 # 1. Tool descriptions sent to the LLM (JSON Schema, the format OpenAI-compatible APIs use).
 #    WHY so detailed: the model decides when and how to call a tool ONLY from this text.
 #    Clear descriptions = fewer wrong calls. This is "function design", a core AI-engineer skill.
 # ---------------------------------------------------------------------------
 TOOL_SCHEMAS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "search_policies",
+            "description": (
+                "Search ShopEase's official policy documents (returns, refunds, delivery times and costs, "
+                "damaged items, warranty, payments, cancellations, gift cards, privacy). Use this for ANY "
+                "question about rules, time frames, costs or how something works. Returns the most relevant "
+                "sections with a 'source' to cite."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "The question in plain words, e.g. 'how long do refunds take'.",
+                    }
+                },
+                "required": ["query"],
+            },
+        },
+    },
     {
         "type": "function",
         "function": {
@@ -155,6 +179,18 @@ def create_ticket(
     return {"ticket_id": row["id"], "status": row["status"], "priority": row["priority"]}
 
 
+def search_policies(conn: psycopg.Connection, embedder: rag.Embedder, query: str) -> dict[str, Any]:
+    results = rag.search(conn, embedder, query)
+    if not results:
+        # WHY say this explicitly: an empty list invites the model to fill the gap from memory.
+        # Telling it what to do instead keeps it from inventing a policy.
+        return {
+            "results": [],
+            "note": "No matching policy found. Do not guess. Offer to create a ticket for a colleague.",
+        }
+    return {"results": results}
+
+
 def _to_jsonable(row: dict[str, Any]) -> dict[str, Any]:
     # Dates and decimals are not valid JSON, so turn them into strings.
     return json.loads(json.dumps(row, default=str))
@@ -168,8 +204,13 @@ def _to_jsonable(row: dict[str, Any]) -> dict[str, Any]:
 ToolRegistry = dict[str, Callable[..., dict[str, Any]]]
 
 
-def make_tool_registry(conn: psycopg.Connection, customer_email: str) -> ToolRegistry:
+def make_tool_registry(
+    conn: psycopg.Connection, customer_email: str, embedder: rag.Embedder | None = None
+) -> ToolRegistry:
+    # Policies are the same for every customer, so search_policies is not bound to the customer.
+    embedder = embedder or rag.FastEmbedEmbedder()
     return {
+        "search_policies": lambda **kw: search_policies(conn, embedder, **kw),
         "lookup_order": lambda **kw: lookup_order(conn, customer_email, **kw),
         "list_my_orders": lambda **kw: list_my_orders(conn, customer_email, **kw),
         "create_ticket": lambda **kw: create_ticket(conn, customer_email, **kw),
