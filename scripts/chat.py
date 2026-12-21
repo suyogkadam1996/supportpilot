@@ -1,7 +1,7 @@
 """Chat with SupportPilot in the terminal.
 
 WHY: the quickest way to try the agent while building. No browser, no JSON. It shows which tools
-the agent called, so you can watch the loop working.
+the agent called and which AI provider answered, so you can watch everything working.
 
 Run:  python scripts/chat.py anna@example.com
 """
@@ -11,24 +11,27 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # so "import app" works
 
-from openai import OpenAI  # noqa: E402
-
 from app.agent import run_agent  # noqa: E402
 from app.config import get_settings  # noqa: E402
 from app.db import get_connection  # noqa: E402
+from app.llm import LLMRouter, LLMUnavailableError  # noqa: E402
 from app.tools import make_tool_registry  # noqa: E402
 
 
 def main() -> None:
     email = sys.argv[1] if len(sys.argv) > 1 else "anna@example.com"
     settings = get_settings()
-    if not settings.llm_api_key:
-        sys.exit("LLM_API_KEY is not set. See docs/steps/step-0-setup.md.")
+    try:
+        router = LLMRouter(settings.providers, timeout_seconds=settings.llm_timeout_seconds)
+    except LLMUnavailableError as exc:
+        sys.exit(str(exc))
 
-    client = OpenAI(base_url=settings.llm_base_url, api_key=settings.llm_api_key)
+    order = " -> ".join(f"{p.name} ({p.model})" for p in settings.providers)
+    print(f"SupportPilot chatting as {email}")
+    print(f"AI providers, in order: {order}")
+    print("Type 'quit' to stop.\n")
+
     history: list[dict[str, str]] = []
-    print(f"SupportPilot ({settings.llm_model}) chatting as {email}. Type 'quit' to stop.\n")
-
     with get_connection() as conn:
         tools = make_tool_registry(conn, email)
         while True:
@@ -37,9 +40,11 @@ def main() -> None:
                 break
             if not user:
                 continue
-            result = run_agent(user, tools, client, settings.llm_model, history)
+            print("   ...thinking")
+            result = run_agent(user, tools, router, history=history)
             for call in result.tool_calls:
                 print(f"   [tool] {call['name']}({call['arguments']}) -> {call['result']}")
+            print(f"   [answered by] {router.last_provider}")
             print(f"SupportPilot: {result.reply}\n")
             history += [{"role": "user", "content": user}, {"role": "assistant", "content": result.reply}]
 

@@ -9,19 +9,21 @@ Run it:   python -m uvicorn app.main:app --reload
 Then open the forwarded port 8000 and add /docs to the URL.
 """
 
+from functools import lru_cache
+
 from fastapi import FastAPI, HTTPException
-from openai import OpenAI
 from pydantic import BaseModel, Field
 
 from app.agent import run_agent
 from app.config import get_settings
 from app.db import get_connection
+from app.llm import LLMRouter, LLMUnavailableError
 from app.tools import make_tool_registry
 
 app = FastAPI(
     title="SupportPilot",
-    description="Agentic customer support for ShopEase (step 1: hand-written agent loop).",
-    version="0.1.0",
+    description="Agentic customer support for ShopEase (step 1: hand-written agent loop, with provider fallback).",
+    version="0.2.0",
 )
 
 
@@ -44,33 +46,43 @@ class ChatRequest(BaseModel):
 class ChatResponse(BaseModel):
     reply: str
     handed_off: bool
+    provider: str | None  # which AI provider answered (useful for debugging)
     tool_calls: list[dict]
+
+
+@lru_cache
+def get_router() -> LLMRouter:
+    # WHY one shared router: it remembers which providers recently failed (the cooldown).
+    # A new router per request would forget that and retry the broken provider every time.
+    settings = get_settings()
+    return LLMRouter(settings.providers, timeout_seconds=settings.llm_timeout_seconds)
 
 
 @app.get("/health")
 def health() -> dict:
     """WHY: every service has a health check so hosting platforms and monitors know it is alive."""
-    return {"status": "ok"}
+    return {"status": "ok", "providers": [p.name for p in get_settings().providers]}
 
 
 @app.post("/chat", response_model=ChatResponse)
 def chat(request: ChatRequest) -> ChatResponse:
-    settings = get_settings()
-    if not settings.llm_api_key:
-        raise HTTPException(status_code=500, detail="LLM_API_KEY is not set. See docs/steps/step-0-setup.md.")
-
-    # WHY the OpenAI client for Gemini: Gemini (and Groq, and Ollama) accept the OpenAI format.
-    # Switching provider = changing base_url, model and key in settings. No code changes.
-    llm_client = OpenAI(base_url=settings.llm_base_url, api_key=settings.llm_api_key)
+    try:
+        router = get_router()
+    except LLMUnavailableError as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
 
     with get_connection() as conn:
         tools = make_tool_registry(conn, request.customer_email)
         result = run_agent(
             user_message=request.message,
             tools=tools,
-            llm_client=llm_client,
-            model=settings.llm_model,
+            llm_client=router,
             history=[m.model_dump() for m in request.history],
         )
 
-    return ChatResponse(reply=result.reply, handed_off=result.handed_off, tool_calls=result.tool_calls)
+    return ChatResponse(
+        reply=result.reply,
+        handed_off=result.handed_off,
+        provider=router.last_provider,
+        tool_calls=result.tool_calls,
+    )

@@ -12,7 +12,9 @@ orders, creates tickets for a human when it can't help, and never shows one cust
 flowchart LR
     C[Customer / chat widget] -->|POST /chat| API[FastAPI]
     API --> A[Agent loop<br/>app/agent.py]
-    A <-->|tool calls| LLM[Gemini API<br/>OpenAI-compatible]
+    A <-->|tool calls| R[LLM router<br/>timeout, fallback, cooldown]
+    R --> G1[Groq]
+    R -.->|if Groq fails| G2[Gemini]
     A --> T[Tools<br/>bound to signed-in customer]
     T --> DB[(PostgreSQL + pgvector<br/>customers, orders, tickets)]
 ```
@@ -23,6 +25,7 @@ flowchart LR
 |---|---|---|
 | 0 | Setup: Codespaces, database, CI | ✅ |
 | 1 | Hand-written agent loop + order and ticket tools | ✅ |
+| 1b | Reliability: provider fallback, timeouts, circuit breaker | ✅ |
 | 2 | RAG over policy documents, with citations | ⏳ |
 | 3 | Ticket triage (structured JSON), drafted replies, confidence-based handoff | ⏳ |
 | 4 | Per-customer memory across conversations | ⏳ |
@@ -44,6 +47,7 @@ Fake customers: `anna@example.com`, `ravi@example.com`, `lucia@example.com`.
 ## Key decisions
 
 - [ADR 0001: free, cloud-based stack](docs/decisions/0001-free-cloud-stack.md)
+- [ADR 0002: Groq first, Gemini as backup, automatic fallback](docs/decisions/0002-groq-first-with-fallback.md)
 
 ## Project layout
 

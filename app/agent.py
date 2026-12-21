@@ -24,6 +24,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.llm import LLMUnavailableError
 from app.tools import TOOL_SCHEMAS, ToolRegistry
 
 MAX_STEPS = 5
@@ -58,7 +59,7 @@ def run_agent(
     user_message: str,
     tools: ToolRegistry,
     llm_client: Any,
-    model: str,
+    model: str | None = None,  # the router picks the model per provider, so this is usually None
     history: list[dict[str, str]] | None = None,
 ) -> AgentResult:
     """Run one customer turn through the agent loop and return the final reply."""
@@ -72,12 +73,24 @@ def run_agent(
 
     for _step in range(MAX_STEPS):
         # 2. Ask the model. We pass the tool descriptions so it knows what it can call.
-        response = llm_client.chat.completions.create(
-            model=model,
-            messages=messages,
-            tools=TOOL_SCHEMAS,
-            tool_choice="auto",  # the model decides: answer directly, or call a tool
-        )
+        try:
+            response = llm_client.chat.completions.create(
+                model=model,
+                messages=messages,
+                tools=TOOL_SCHEMAS,
+                tool_choice="auto",  # the model decides: answer directly, or call a tool
+            )
+        except LLMUnavailableError:
+            # WHY (Part 5): if every AI provider is down, the customer still gets a clear,
+            # polite answer instead of a frozen screen or a crash.
+            return AgentResult(
+                reply=(
+                    "Sorry, our assistant is having trouble right now. A colleague from the "
+                    "ShopEase team will get back to you as soon as possible."
+                ),
+                tool_calls=trace,
+                handed_off=True,
+            )
         message = response.choices[0].message
 
         # 3. No tool requested -> this is the final answer.
