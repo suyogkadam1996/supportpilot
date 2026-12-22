@@ -11,7 +11,7 @@ The shop, ShopEase, is fictional, and all data in this repository is synthetic.
 1. On the sign-in page, click **Sign in as Anna** (a sample customer).
 2. Ask a question, or click an example such as **Where is my knife set?** or **How long do refunds take?**. Open **Behind the scenes** to see the tools used and the answer check.
 3. Click **My pan arrived cracked!**. A ticket is created, sorted, and given a draft reply.
-4. Click **See it as the support team**, read the AI's draft, edit it if you like, and **approve** it. Nothing reaches the customer until a person does.
+4. **Sign out**, click **Sign in as Sam** (the support team), read the AI's draft, edit it if you like, and **approve** it. Nothing reaches the customer until a person does.
 
 After an answer, if you stay quiet for a few seconds, the assistant asks whether there's anything else. Ending the chat closes the conversation and saves what it should remember about you for next time.
 

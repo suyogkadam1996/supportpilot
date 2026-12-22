@@ -62,8 +62,8 @@ FOLLOW_UP_QUESTION = "Is there anything else we can help you with?"
 
 DEMO_PASSWORD = "shopease-demo"  # published on purpose: all demo data is synthetic
 DEMO_ACCOUNTS = [
-    ("anna@example.com", "Customer", "Anna Schmidt: chat about her orders and the shop's policies", "Sign in as Anna"),
-    ("agent@shopease.example", "Support team", "Sam: review and approve the AI's draft replies", "Sign in as Sam"),
+    ("anna@example.com", "Customer", "Chat about orders and policies", "Sign in as Anna"),
+    ("agent@shopease.example", "Support team", "Review and approve the AI's replies", "Sign in as Sam"),
 ]
 
 # Example questions, each showing off a different part of the system.
@@ -117,58 +117,43 @@ def reset_conversation() -> None:
     st.session_state.chat_ended = False
 
 
-def switch_to(email: str) -> None:
-    """Switch between the sample customer and the sample colleague (demo only)."""
-    save_memory()
-    tickets = st.session_state.get("tickets_made", [])
-    for key in list(st.session_state.keys()):
-        del st.session_state[key]
-    init_state()
-    st.session_state.tickets_made = tickets
-    if not sign_in(email, DEMO_PASSWORD):
-        st.session_state.flash = ("error", "The sample account isn't available. Please sign in manually.")
-
-
 # ---------------------------------------------------------------------------
 # Sign-in page
 # ---------------------------------------------------------------------------
 def login_page() -> None:
     st.title("SupportPilot")
-    st.write(
-        "An AI support agent for **ShopEase**, a fictional online home and kitchen shop. It answers "
-        "order and policy questions from live data, checks its answers before sending them, and hands "
-        "anything else to a person with a sorted ticket and a draft reply that a human approves."
-    )
+    st.caption("AI customer support for ShopEase, a fictional online shop.")
 
-    if DEMO_MODE:
-        with st.container(border=True):
-            st.markdown(f"**Demo accounts**: sample data only. The password for both is `{DEMO_PASSWORD}`.")
-            for email, role, what, button in DEMO_ACCOUNTS:
-                left, right = st.columns([3, 1])
-                left.markdown(f"**{role}:** `{email}`  \n{what}")
-                if right.button(button, key=f"demo-{email}", type="primary", use_container_width=True):
-                    if sign_in(email, DEMO_PASSWORD):
-                        st.rerun()
-                    st.error("This sample account isn't available. Please use the form below.")
-            st.caption("Tip: start as the customer and report a problem, then see it as the support team.")
-
-    st.subheader("Sign in" if not DEMO_MODE else "Or sign in with an email and password")
     with st.form("login"):
         email = st.text_input("Email")
         password = st.text_input("Password", type="password")
-        submitted = st.form_submit_button("Sign in")
+        submitted = st.form_submit_button("Sign in", type="primary")
     if submitted:
         if sign_in(email, password):
             st.rerun()
         st.error("Wrong email or password.")
+
     if DEMO_MODE:
-        st.caption("Other sample customers: ravi@example.com, lucia@example.com (same password).")
+        with st.container(border=True):
+            st.markdown(f"**Demo accounts** · sample data · password `{DEMO_PASSWORD}`")
+            for email, role, what, button in DEMO_ACCOUNTS:
+                left, right = st.columns([3, 1])
+                left.markdown(f"**{role}** · `{email}`  \n{what}")
+                if right.button(button, key=f"demo-{email}", use_container_width=True):
+                    if sign_in(email, DEMO_PASSWORD):
+                        st.rerun()
+                    st.error("This sample account isn't available. Please use the form above.")
+            st.caption("Tip: as Anna, report a problem. Then sign out and sign in as Sam to approve the reply.")
 
 
 def sign_out() -> None:
     save_memory()
+    # WHY keep tickets_made: in the demo, a visitor creates a ticket as the customer, signs out, and signs
+    # in as the support team. Remembering which tickets they created lets that view put theirs first.
+    tickets = st.session_state.get("tickets_made", [])
     for key in list(st.session_state.keys()):
         del st.session_state[key]
+    st.session_state.tickets_made = tickets
 
 
 def save_memory() -> list[str]:
@@ -205,12 +190,9 @@ def customer_page(user: auth.User) -> None:
 
     if DEMO_MODE and st.session_state.tickets_made:
         st.success(
-            "A ticket was created and sorted, with a **draft reply** for the support team. "
-            "Nothing is sent to the customer until a person approves it."
+            "A ticket was created with a **draft reply** for the support team. Nothing is sent until a person "
+            "approves it. To see that side, **sign out** and choose **Sign in as Sam**."
         )
-        if st.button("See it as the support team →", type="primary"):
-            switch_to(DEMO_ACCOUNTS[1][0])
-            st.rerun()
 
     for i, message in enumerate(st.session_state.messages):
         with st.chat_message(message["role"]):
@@ -376,12 +358,13 @@ def staff_page(user: auth.User) -> None:
 
     if not tickets:
         st.info("No drafts waiting for review." + (
-            " Sign in as the customer and report a problem, for example *My pan arrived cracked!*" if DEMO_MODE else ""))
+            " To create one, sign out, sign in as Anna and report a problem, for example *My pan arrived cracked!*"
+            if DEMO_MODE else ""))
         return
 
     mine = [t for t in tickets if t["id"] in st.session_state.tickets_made] if DEMO_MODE else []
     if mine:
-        st.write("**Your ticket is at the top (⭐).** Read the AI's draft, change it if you like, then approve or reject it.")
+        st.write("**The ticket you created as Anna is at the top (⭐).** Read the AI's draft, change it if you like, then approve or reject it.")
 
     ordered = mine + [t for t in tickets if t not in mine]
     for t in ordered:
@@ -420,12 +403,6 @@ def main() -> None:
         return
     with st.sidebar:
         st.write(f"Signed in as **{user.name}** ({'support team' if user.role == 'staff' else 'customer'})")
-        if DEMO_MODE:
-            other = DEMO_ACCOUNTS[0][0] if user.role == "staff" else DEMO_ACCOUNTS[1][0]
-            label = "Switch to the customer (Anna)" if user.role == "staff" else "Switch to the support team"
-            if st.button(label, key="sidebar-switch"):
-                switch_to(other)
-                st.rerun()
         if st.button("Sign out"):
             sign_out()
             st.rerun()

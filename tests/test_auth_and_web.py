@@ -183,6 +183,7 @@ def test_web_login_rejects_wrong_password(db):
 
 def test_web_sign_in_page_shows_the_demo_accounts(db):
     at = _app().run()
+    assert at.text_input[0].label == "Email"                     # the sign-in form comes first
     text = " ".join(m.value for m in at.markdown)
     assert "Demo accounts" in text and "shopease-demo" in text
     assert "anna@example.com" in text and "agent@shopease.example" in text
@@ -256,7 +257,9 @@ def test_web_ticket_to_support_team_approval(demo_db, fake_ai):
         at = _app().run()
         _demo_sign_in(at, "anna@example.com")
         _button(at, "💥 My pan arrived cracked!").click().run()
-        _button(at, "See it as the support team").click().run()
+        assert not any("Switch" in b.label for b in at.button)   # no switching inside the customer view
+        _button(at, "Sign out").click().run()                     # back to the front page...
+        _demo_sign_in(at, "agent@shopease.example")              # ...and in as the support team
         assert at.title[0].value == "Review queue"
         assert any("yours" in e.label for e in at.expander)
         _button(at, "✅ Approve and send").click().run()
