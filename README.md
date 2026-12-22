@@ -4,7 +4,7 @@ An AI support agent for an online shop's help desk. It answers order questions f
 
 The shop, ShopEase, is fictional, and all data in this repository is synthetic.
 
-**Live demo:** *link added after deployment* · demo accounts are listed on the sign-in page.
+**Live demo:** [supportpilot.streamlit.app](https://supportpilot-ugxqoq3femz3gpumf9ghoq.streamlit.app/) · demo accounts are listed on the sign-in page. The app sleeps when unused, so the first load can take a moment.
 
 ## The problem
 
@@ -189,7 +189,7 @@ tests/          automated tests
 | 5 | Per-customer memory across conversations | Done |
 | 6 | Staff tools exposed through MCP | Done |
 | 7 | Web app, sign-in, end-to-end evaluation | Done |
-| 8 | Public deployment (Streamlit Community Cloud + Neon) | In progress |
+| 8 | Public deployment (Streamlit Community Cloud + Neon) | Done |
 
 ## Current limitations
 
