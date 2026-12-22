@@ -18,7 +18,7 @@ from typing import Any, Callable
 
 import psycopg
 
-from app import rag
+from app import memory, rag
 
 # ---------------------------------------------------------------------------
 # 1. Tool descriptions sent to the LLM (JSON Schema, the format OpenAI-compatible APIs use).
@@ -26,6 +26,18 @@ from app import rag
 #    Clear descriptions = fewer wrong calls. This is "function design", a core AI-engineer skill.
 # ---------------------------------------------------------------------------
 TOOL_SCHEMAS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "forget_my_memory",
+            "description": (
+                "Delete everything SupportPilot remembers about the signed-in customer from earlier "
+                "conversations. Use only when the customer clearly asks to be forgotten or to delete "
+                "their remembered information. It does not delete orders or tickets."
+            ),
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
     {
         "type": "function",
         "function": {
@@ -211,6 +223,8 @@ def make_tool_registry(
     embedder = embedder or rag.FastEmbedEmbedder()
     return {
         "search_policies": lambda **kw: search_policies(conn, embedder, **kw),
+        # WHY bound to the customer: a customer can only ever erase THEIR OWN memory.
+        "forget_my_memory": lambda **kw: {"deleted_memories": memory.forget_customer(conn, customer_email, **kw)},
         "lookup_order": lambda **kw: lookup_order(conn, customer_email, **kw),
         "list_my_orders": lambda **kw: list_my_orders(conn, customer_email, **kw),
         "create_ticket": lambda **kw: create_ticket(conn, customer_email, **kw),

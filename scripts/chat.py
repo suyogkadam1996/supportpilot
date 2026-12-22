@@ -2,7 +2,8 @@
 
 WHY: the quickest way to try the agent while building. No browser, no JSON. It shows which tools
 the agent called, what the answer checker decided, how tickets were sorted, and which AI provider
-answered, so you can watch every step of the journey.
+answered, so you can watch every step of the journey. When you type 'quit', it saves what is worth
+remembering about the customer for next time.
 
 Run:  python scripts/chat.py anna@example.com
 """
@@ -15,7 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # so "import ap
 from app.config import get_settings  # noqa: E402
 from app.db import get_connection  # noqa: E402
 from app.llm import LLMRouter, LLMUnavailableError  # noqa: E402
-from app.pipeline import handle_message  # noqa: E402
+from app import memory  # noqa: E402
+from app.pipeline import end_conversation, handle_message  # noqa: E402
 from app.rag import FastEmbedEmbedder  # noqa: E402
 
 
@@ -35,9 +37,20 @@ def main() -> None:
     history: list[dict[str, str]] = []
     embedder = FastEmbedEmbedder()
     with get_connection() as conn:
+        # Show what SupportPilot already remembers, so you can see memory working.
+        memory.ensure_schema(conn)
+        background = memory.context_as_text(memory.load_context(conn, email))
+        print("[memory] what SupportPilot remembers about this customer:")
+        print("   " + background.replace("\n", "\n   ") if background else "   (nothing yet)")
+        print()
+
         while True:
-            user = input("You: ").strip()
+            try:
+                user = input("You: ").strip()
+            except (EOFError, KeyboardInterrupt):
+                user = "quit"  # WHY: memory is still saved if you press Ctrl+C
             if user.lower() in {"quit", "exit"}:
+                _save_memory(conn, router, email, history)
                 break
             if not user:
                 continue
@@ -58,6 +71,21 @@ def main() -> None:
             print(f"   [answered by] {router.last_provider}")
             print(f"SupportPilot: {result.reply}\n")
             history += [{"role": "user", "content": user}, {"role": "assistant", "content": result.reply}]
+
+
+def _save_memory(conn, router, email: str, history: list[dict[str, str]]) -> None:
+    if not history:
+        return
+    print("\n   ...saving what is worth remembering")
+    update = end_conversation(conn, router, email, history)
+    for item in update.add:
+        print(f"   [memory] remembered ({item.kind}): {item.content}")
+    for memory_id in update.remove_ids:
+        print(f"   [memory] removed outdated memory #{memory_id}")
+    if update.summary:
+        print(f"   [memory] conversation summary: {update.summary}")
+    if not (update.add or update.remove_ids or update.summary):
+        print("   [memory] nothing new to remember")
 
 
 def _short(value, limit: int = 200) -> str:

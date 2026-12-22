@@ -18,12 +18,13 @@ from app.config import get_settings
 from app.db import get_connection
 from app.llm import LLMRouter, LLMUnavailableError
 from app.rag import FastEmbedEmbedder
-from app.pipeline import handle_message
+from app import memory
+from app.pipeline import end_conversation, handle_message
 
 app = FastAPI(
     title="SupportPilot",
-    description="Agentic customer support for ShopEase (agent loop, provider fallback, policy search with citations, answer checking, ticket triage).",
-    version="0.4.0",
+    description="Agentic customer support for ShopEase (agent loop, provider fallback, policy search with citations, answer checking, ticket triage, customer memory).",
+    version="0.5.0",
 )
 
 
@@ -65,6 +66,32 @@ def get_router() -> LLMRouter:
 def get_embedder() -> FastEmbedEmbedder:
     # WHY shared: loading the embedding model takes a few seconds. Load it once, not per request.
     return FastEmbedEmbedder()
+
+
+class EndConversationRequest(BaseModel):
+    customer_email: str = Field(examples=["anna@example.com"])
+    history: list[ChatMessage]
+
+
+@app.post("/conversations/end")
+def conversation_end(request: EndConversationRequest) -> dict:
+    """Call when a chat is closed. Saves what is worth remembering about the customer.
+
+    WHY a separate call: memory is written once per conversation, not after every message.
+    In production this would run in the background (a queue), so the customer never waits for it.
+    """
+    with get_connection() as conn:
+        update = end_conversation(conn, get_router(), request.customer_email,
+                                  [m.model_dump() for m in request.history])
+    return update.model_dump()
+
+
+@app.get("/customers/{customer_email}/memory")
+def customer_memory(customer_email: str) -> dict:
+    """What SupportPilot remembers about a customer (temporary: no login yet, see the README)."""
+    with get_connection() as conn:
+        memory.ensure_schema(conn)
+        return memory.load_context(conn, customer_email)
 
 
 @app.get("/health")
