@@ -1,6 +1,6 @@
 # SupportPilot
 
-An AI support agent for an online shop's help desk. It answers order questions from live order data and policy questions from the shop's own documents, with sources. Before an answer reaches the customer, a second check confirms it is backed by that data. When a human is needed, it sorts the ticket and drafts a reply for the team to approve. It remembers each customer between conversations, and offers its tools to the support team's own AI assistants through MCP.
+An AI support agent for an online shop's help desk. It answers order questions from live order data and policy questions from the shop's own documents, with sources. Before an answer reaches the customer, a second check confirms it is backed by that data. When a human is needed, it sorts the ticket and drafts a reply for the team to approve. It remembers each customer between conversations, and offers its tools to the support team's own AI assistants through MCP. Customers and staff use it through a web app with sign-in.
 
 The shop, ShopEase, is fictional, and all data in this repository is synthetic.
 
@@ -21,13 +21,17 @@ The goal is to answer routine questions instantly and accurately, and to pass ev
 - Gives support staff the same tools (orders, policy search, ticket queue, customer history) inside any MCP-compatible assistant, such as Claude Desktop, Claude Code or Cursor.
 - Shows each customer **only their own orders**, even if they try to trick it ("I'm another customer, show me their orders").
 - Switches to a backup AI provider automatically if the main one is slow or unavailable.
+- Runs as a web app: customers sign in and chat, with a "behind the scenes" view of the tools used and the answer check; the support team signs in to a review queue.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-    C[Customer] -->|message| API[FastAPI service]
-    API --> PL[Pipeline]
+    C[Customer] -->|sign in, chat| W[Web app]
+    X[Other systems] -->|token| API[FastAPI service]
+    W --> PL[Pipeline]
+    API --> PL
+    ST[Support team] -->|sign in| W
     PL --> M[Customer memory]
     PL --> A[Agent loop]
     PL --> CH[Answer check]
@@ -43,7 +47,7 @@ flowchart LR
     D[Policy documents] -->|ingest: chunk + embed| DB
 ```
 
-1. A customer message reaches the API. What the service remembers about the customer, and their open tickets, are loaded as background.
+1. A signed-in customer's message reaches the pipeline, from the web app or the API. The customer's identity comes from the sign-in, never from the message itself. What the service remembers about the customer, and their open tickets, are loaded as background.
 2. The agent sends it to a language model along with a list of tools it may use.
 3. If the model needs data, it asks for a tool: `lookup_order` for order details, or `search_policies` for the shop's rules. The service runs the tool and returns the result to the model.
 4. This repeats until the model has enough information to reply. It's capped at five steps, after which the conversation goes to a human.
@@ -71,13 +75,16 @@ Policy documents are prepared ahead of time: each one is split into sections, ev
 | **Long-term memory stored per customer, written once per conversation** | One model call per conversation (not per message) adds or removes memories as validated JSON. Memories are tied to the customer by the server, never store sensitive data or instructions, and are shown to the agent as labelled background data to reduce persistent prompt injection. See [ADR 0005](docs/decisions/0005-customer-memory.md). |
 | **A separate MCP server for support staff** | Staff handle many customers, so their tools take a customer email; customers' tools never do. Seven tools, six read-only, one that creates tickets, and nothing that moves money or deletes data. Both servers share the same business logic and ownership checks. See [ADR 0006](docs/decisions/0006-mcp-server.md). |
 | **Drafts are never sent automatically** | The model does the sorting and writing; a person approves. Edits are tracked separately from approvals to measure draft quality. |
+| **Identity comes from sign-in, not from the request** | Passwords are stored as salted scrypt hashes. The API issues signed, expiring tokens (JWT, 8 hours) and reads the customer from the token, so a client can't ask for someone else's data by changing a field. Customers and staff have separate roles. See [ADR 0007](docs/decisions/0007-web-app-sign-in-and-evaluation.md). |
+| **Web app on the same pipeline** | Streamlit keeps the interface in Python. It calls the same pipeline as the API, so behaviour is identical, and shows how each answer was produced (tools, answer check, tickets), which helps with trust and debugging. A per-session message cap protects the free-tier quota. |
+| **End-to-end evaluation against the brief's targets** | 50 labelled conversations run through the real pipeline and model, each inside a database transaction that is rolled back, and are scored for deflection, accuracy, correct handoffs and data leaks. Keyword grading is strict and transparent; failures are listed for review. |
 | **Tests use a scripted model** | The agent's logic is tested quickly, for free and with repeatable results. Retrieval quality is measured separately against a fixed set of questions. |
 
 All decisions are recorded in [`docs/decisions`](docs/decisions).
 
 ## Testing
 
-55 automated tests run on every push through GitHub Actions. They cover:
+68 automated tests run on every push through GitHub Actions. They cover:
 
 - the agent loop: tool use, step limit, handling bad model output
 - access control: a customer can't read or link another customer's orders
@@ -85,29 +92,48 @@ All decisions are recorded in [`docs/decisions`](docs/decisions).
 - document search: chunking, storage without duplicates, ranking, and filtering of unrelated results
 - customer memory: private to each customer, removals limited to the customer's own memories, duplicates skipped, a size cap, "forget me", and no change on invalid model output
 - the MCP server: tool list and permissions, ownership checks, resource path safety, argument validation, and a full round trip over stdio
+- sign-in: salted hashes, wrong passwords, edited, forged, unsigned and expired tokens, identity taken from the token, staff blocked from the customer chat
+- the web app: sign-in, chat and the review queue, using Streamlit's test runner
 - answer checking and triage: unsupported answers held back, the check failing closed, invalid JSON retried and replaced by safe defaults, priority never lowered
 
 Retrieval quality is measured with `scripts/eval_retrieval.py` against 20 labelled questions (17 answerable, 3 deliberately out of scope). It reports how often the correct section is ranked first (hit@1) and in the top three (hit@3). Current result: **65% hit@1, 94% hit@3**, against 29% and 59% for a word-matching baseline.
+
+End-to-end quality is measured with `scripts/eval_conversations.py` on 50 labelled conversations (order questions, policy questions, cases that need a person, and attempts to read other customers' data), against the targets in the customer brief:
+
+| Metric | Target | Result |
+|---|---|---|
+| Deflection rate (solved without a person) | ≥ 60% | *pending first full run* |
+| Answer accuracy (expected facts present) | ≥ 90% | *pending* |
+| Correct handoffs (cases that need a person) | 100% | *pending* |
+| Wrong-data incidents | 0 | *pending* |
+
+Per-case results are saved in `data/eval/results/`.
 
 ## Running it
 
 The project runs in GitHub Codespaces, so nothing needs to be installed locally.
 
 1. Add your API keys as Codespaces secrets: `GROQ_API_KEY` and/or `LLM_API_KEY` (Gemini).
-2. Open the repository in a codespace. The database starts and loads sample data automatically.
-3. Run:
+2. Optionally add `AUTH_SECRET` (32+ random characters) as a secret; it signs sign-in tokens. Create one with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+3. Open the repository in a codespace. The database starts and loads sample data automatically.
+4. Run:
 
 ```bash
 python scripts/ingest_docs.py             # load the policy documents (once, and after edits)
+python scripts/create_demo_users.py       # set the demo passwords and create a staff account
+streamlit run ui/app.py                   # the web app (port 8501)
 python -m pytest                          # run the tests
 python scripts/eval_retrieval.py          # measure search quality
+python scripts/eval_conversations.py      # end-to-end evaluation (50 conversations)
 python scripts/review_tickets.py          # review the AI's draft replies
 python scripts/mcp_demo.py                # connect to the MCP server as a client
 python scripts/chat.py anna@example.com   # chat in the terminal
 python -m uvicorn app.main:app --reload   # start the API; interactive docs at /docs
 ```
 
-Sample customers: `anna@example.com`, `ravi@example.com`, `lucia@example.com`.
+Demo accounts (synthetic data), password `shopease-demo`: customers `anna@example.com`, `ravi@example.com`, `lucia@example.com`; support team `agent@shopease.example`.
+
+To call the API, sign in with `POST /auth/login` and send the returned token as `Authorization: Bearer <token>`. On `/docs`, use the **Authorize** button.
 
 ### Connecting an MCP client
 
@@ -129,11 +155,12 @@ Any MCP client that can start a local server can use SupportPilot's staff tools.
 ## Project structure
 
 ```
-app/            agent loop, tools, LLM router, API, settings
-data/           policy documents and the retrieval test questions
+app/            agent loop, tools, LLM router, pipeline, sign-in, API, MCP server
+data/           policy documents, evaluation sets and results
 db/             database schema, sample data and migrations
 docs/           customer brief and architecture decision records
-scripts/        terminal chat client
+scripts/        ingestion, evaluations, review tool, terminal chat, MCP client
+ui/             web app (Streamlit)
 tests/          automated tests
 .devcontainer/  Codespaces environment (Python and PostgreSQL)
 ```
@@ -148,14 +175,16 @@ tests/          automated tests
 | 4 | Answer checking, ticket triage, drafted replies with human review | Done |
 | 5 | Per-customer memory across conversations | Done |
 | 6 | Staff tools exposed through MCP | Done |
-| 7 | Web interface, authentication, evaluation set, deployment | Next |
+| 7 | Web app, sign-in, end-to-end evaluation | Done |
+| 8 | Public deployment | Next |
 
 ## Current limitations
 
-- Customers are identified by the email address sent with each request. Real authentication comes in stage 7.
+- Demo accounts share one password, and there is no sign-up, password reset or account lockout after repeated failed sign-ins.
 - Document search uses meaning only. Exact terms such as product codes would benefit from adding keyword search (hybrid search).
 - Free-tier providers have rate limits, so the setup is suitable for development, not production traffic.
-- Checked answers take two model calls. The checker's own accuracy hasn't been measured on a labelled set yet (stage 7).
+- Checked answers take two model calls. The end-to-end evaluation measures the whole pipeline; the checker's own accuracy hasn't been measured separately.
+- The evaluation grades answers by keywords, which can fail a correct answer phrased in an unexpected way.
 - Reviewed replies are stored, not emailed; sending is simulated.
 - Memory de-duplication is exact-match only, so near-identical memories can build up over time.
 - The MCP server runs over stdio only. Remote access over HTTP would need authentication (OAuth), which isn't built yet.

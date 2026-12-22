@@ -15,22 +15,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.db import get_connection  # noqa: E402
-from app.triage import ensure_schema  # noqa: E402
-
-PENDING = """
-    SELECT t.id, t.subject, t.priority, t.category, t.sentiment, t.summary, t.draft_reply,
-           t.draft_sources, t.triage_confidence, t.order_id, c.email
-    FROM tickets t JOIN customers c ON c.id = t.customer_id
-    WHERE t.review_status = 'pending' AND t.triaged_at IS NOT NULL
-    ORDER BY CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
-             t.created_at
-"""
-
+from app.review import finish, list_pending  # noqa: E402
 
 def main() -> None:
     with get_connection() as conn:
-        ensure_schema(conn)
-        tickets = conn.execute(PENDING).fetchall()
+        tickets = list_pending(conn)
         if not tickets:
             print("No tickets waiting for review.")
             return
@@ -55,31 +44,20 @@ def main() -> None:
             if choice == "q":
                 break
             if choice == "a":
-                _finish(conn, t["id"], "approved", t["draft_reply"])
+                finish(conn, t["id"], "approved", t["draft_reply"])
                 print("Sent (simulated).\n")
             elif choice == "e":
                 print("Type the reply. Finish with an empty line:")
                 lines = iter(input, "")
                 text = "\n".join(lines).strip()
                 if text:
-                    _finish(conn, t["id"], "edited", text)
+                    finish(conn, t["id"], "edited", text)
                     print("Edited reply sent (simulated).\n")
             elif choice == "r":
-                _finish(conn, t["id"], "rejected", None)
+                finish(conn, t["id"], "rejected", None)
                 print("Draft rejected. The ticket stays open for a manual reply.\n")
             else:
                 print("Skipped.\n")
-
-
-def _finish(conn, ticket_id: int, review_status: str, final_reply: str | None) -> None:
-    # WHY keep "edited" separate from "approved": counting how often people change the AI's drafts
-    # is the simplest real-world measure of draft quality.
-    status = "open" if review_status == "rejected" else "in_progress"
-    conn.execute(
-        """UPDATE tickets SET review_status = %s, final_reply = %s, reviewed_at = now(), status = %s
-           WHERE id = %s""",
-        (review_status, final_reply, status, ticket_id),
-    )
 
 
 if __name__ == "__main__":

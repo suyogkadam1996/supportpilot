@@ -36,3 +36,11 @@ ADR 0001 chose Gemini's free tier as the only AI provider. On the first real tes
 - Different providers can give slightly different answers. Our tests and evals must pass on each one.
 - Groq's free limits are also changing, which is one more reason to keep two providers.
 - When switching provider mid-conversation, provider-specific message fields are removed; that is handled in `app/llm.py`.
+
+## Update (2026-12-22): rejected requests (HTTP 400)
+
+During the first end-to-end evaluation, Groq occasionally answered 400 Bad Request. With tool calling this is
+usually `tool_use_failed`: the model produced a malformed tool call. It's a one-off generation failure, not an
+outage. The router now retries a 400 once on the same provider, then tries the next provider, **without** a
+cooldown, because the provider itself is healthy. The provider's error code is kept in the error message for
+diagnosis. The evaluation script also records an unexpected error for one case and carries on with the rest.

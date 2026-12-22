@@ -11,9 +11,10 @@
   "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
 
   // Port 8000 is where FastAPI runs. Forwarding it gives you a browser link to the API.
-  "forwardPorts": [8000],
+  "forwardPorts": [8000, 8501],
   "portsAttributes": {
-    "8000": { "label": "SupportPilot API", "onAutoForward": "notify" }
+    "8000": { "label": "SupportPilot API", "onAutoForward": "notify" },
+    "8501": { "label": "SupportPilot web app", "onAutoForward": "openBrowser" }
   },
 
   // Runs once after the container is built: installs our Python libraries.

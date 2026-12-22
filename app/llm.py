@@ -5,7 +5,8 @@ On day one, Gemini's free tier answered "503 busy" or didn't answer at all, and 
 froze. This router fixes that with three ideas companies use in every AI system:
 
 1. TIMEOUT    Don't wait forever. Give up on a provider after a few seconds.
-2. FALLBACK   If one provider fails, try the next one in the list.
+2. FALLBACK   If one provider fails, try the next one in the list. A rejected request
+              (HTTP 400, e.g. the model wrote a broken tool call) is first retried once.
 3. COOLDOWN   If a provider just failed, skip it for 5 minutes instead of making every
               message wait for it to fail again. (Engineers call this a "circuit breaker".)
 
@@ -34,6 +35,9 @@ SWITCHABLE_ERRORS = (
     openai.PermissionDeniedError,
     openai.NotFoundError,
 )
+
+# How often to repeat a request the provider rejected as invalid (HTTP 400) before moving on.
+BAD_REQUEST_RETRIES = 1
 
 # Message fields every OpenAI-compatible provider understands.
 STANDARD_FIELDS = {"role", "content", "tool_calls", "tool_call_id", "name"}
@@ -81,20 +85,35 @@ class LLMRouter:
             # Groq: "reasoning"). A different provider may reject fields it doesn't know.
             to_send = messages if provider.name == self.last_provider else _standard_only(messages)
 
-            try:
-                response = self._clients[provider.name].chat.completions.create(
-                    model=provider.model, messages=to_send, **kwargs
-                )
-            except SWITCHABLE_ERRORS as exc:
-                # 2. FALLBACK: remember the failure and move on to the next provider.
-                self._cooldown_until[provider.name] = now + self.cooldown_seconds
-                errors.append(f"{provider.name}: {type(exc).__name__}")
-                continue
+            for _attempt in range(1 + BAD_REQUEST_RETRIES):
+                try:
+                    response = self._clients[provider.name].chat.completions.create(
+                        model=provider.model, messages=to_send, **kwargs
+                    )
+                except openai.BadRequestError as exc:
+                    # A 400 means THIS request failed, not the provider. With Groq it's usually
+                    # "tool_use_failed": the model wrote a broken tool call. Asking again usually
+                    # works, so retry once, then try the next provider, without a cooldown
+                    # (the provider itself is healthy).
+                    errors.append(f"{provider.name}: bad request ({_error_detail(exc)})")
+                    continue
+                except SWITCHABLE_ERRORS as exc:
+                    # 2. FALLBACK: remember the failure and move on to the next provider.
+                    self._cooldown_until[provider.name] = now + self.cooldown_seconds
+                    errors.append(f"{provider.name}: {type(exc).__name__}")
+                    break
 
-            self.last_provider = provider.name
-            return response
+                self.last_provider = provider.name
+                return response
 
         raise LLMUnavailableError("All AI providers failed: " + "; ".join(errors))
+
+
+def _error_detail(exc: openai.APIStatusError) -> str:
+    """A short reason from the provider's error, e.g. 'tool_use_failed', for logs and evaluations."""
+    body = exc.body if isinstance(exc.body, dict) else {}
+    error = body.get("error", body) if isinstance(body.get("error", body), dict) else {}
+    return str(error.get("code") or error.get("message") or exc.message)[:120]
 
 
 def _make_openai_client(provider: Provider, timeout_seconds: float) -> OpenAI:

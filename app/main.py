@@ -5,26 +5,35 @@ In a company, the agent is called by other systems: the website's chat widget, t
 system, a mobile app. They all speak HTTP. FastAPI also gives you a free test page at /docs
 where you can try every endpoint in the browser, no code needed.
 
+HOW SIGN-IN WORKS HERE (Part 10)
+  1. POST /auth/login with email + password  ->  you get an access token
+  2. Send it with every request:  Authorization: Bearer <token>
+     (on /docs: click "Authorize" and paste the token)
+  3. The server reads WHO you are from the token. Requests no longer contain a customer email,
+     so nobody can ask for someone else's data by typing their address.
+
 Run it:   python -m uvicorn app.main:app --reload
 Then open the forwarded port 8000 and add /docs to the URL.
 """
 
 from functools import lru_cache
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
+from app import auth, memory
 from app.config import get_settings
 from app.db import get_connection
 from app.llm import LLMRouter, LLMUnavailableError
-from app.rag import FastEmbedEmbedder
-from app import memory
 from app.pipeline import end_conversation, handle_message
+from app.rag import FastEmbedEmbedder
 
 app = FastAPI(
     title="SupportPilot",
-    description="Agentic customer support for ShopEase (agent loop, provider fallback, policy search with citations, answer checking, ticket triage, customer memory).",
-    version="0.5.0",
+    description="Agentic customer support for ShopEase: order tools, policy search with citations, "
+    "answer checking, ticket triage, customer memory. Sign in with POST /auth/login, then Authorize.",
+    version="1.0.0",
 )
 
 
@@ -35,13 +44,21 @@ class ChatMessage(BaseModel):
     content: str
 
 
+class LoginRequest(BaseModel):
+    email: str = Field(examples=["anna@example.com"])
+    password: str = Field(examples=["shopease-demo"])
+
+
+class LoginResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    role: str
+    name: str
+
+
 class ChatRequest(BaseModel):
-    # TEMPORARY: the customer is identified by email in the request.
-    # In step 6 this comes from a real login token, because anyone could type any email here.
-    customer_email: str = Field(examples=["anna@example.com"])
     message: str = Field(min_length=1, max_length=2000, examples=["Where is my knife set?"])
-    # Earlier turns, so the agent can follow the conversation. (Step 4 replaces this with memory.)
-    history: list[ChatMessage] = []
+    history: list[ChatMessage] = []  # earlier turns of this conversation (short-term memory)
 
 
 class ChatResponse(BaseModel):
@@ -52,6 +69,10 @@ class ChatResponse(BaseModel):
     answer_approved: bool | None  # its verdict (None = no check needed)
     tickets: list[dict]  # tickets created and sorted in this turn (draft replies stay internal)
     tool_calls: list[dict]
+
+
+class EndConversationRequest(BaseModel):
+    history: list[ChatMessage]
 
 
 @lru_cache
@@ -68,49 +89,56 @@ def get_embedder() -> FastEmbedEmbedder:
     return FastEmbedEmbedder()
 
 
-class EndConversationRequest(BaseModel):
-    customer_email: str = Field(examples=["anna@example.com"])
-    history: list[ChatMessage]
+# ---------------------------------------------------------------------------
+# Who is calling? FastAPI runs these "dependencies" before the endpoint itself.
+# ---------------------------------------------------------------------------
+bearer = HTTPBearer(auto_error=False)
 
 
-@app.post("/conversations/end")
-def conversation_end(request: EndConversationRequest) -> dict:
-    """Call when a chat is closed. Saves what is worth remembering about the customer.
-
-    WHY a separate call: memory is written once per conversation, not after every message.
-    In production this would run in the background (a queue), so the customer never waits for it.
-    """
-    with get_connection() as conn:
-        update = end_conversation(conn, get_router(), request.customer_email,
-                                  [m.model_dump() for m in request.history])
-    return update.model_dump()
+def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)) -> auth.User:
+    user = auth.read_token(credentials.credentials) if credentials else None
+    if user is None:
+        # 401 = "we don't know who you are": missing, expired or edited token.
+        raise HTTPException(status_code=401, detail="Sign in first (POST /auth/login), then send the token.")
+    return user
 
 
-@app.get("/customers/{customer_email}/memory")
-def customer_memory(customer_email: str) -> dict:
-    """What SupportPilot remembers about a customer (temporary: no login yet, see the README)."""
-    with get_connection() as conn:
-        memory.ensure_schema(conn)
-        return memory.load_context(conn, customer_email)
+def current_customer(user: auth.User = Depends(current_user)) -> auth.User:
+    if user.role != "customer":
+        # 403 = "we know who you are, but this isn't for you". Staff use the review tools and MCP.
+        raise HTTPException(status_code=403, detail="This endpoint is for customers.")
+    return user
 
 
+# ---------------------------------------------------------------------------
+# Endpoints
+# ---------------------------------------------------------------------------
 @app.get("/health")
 def health() -> dict:
     """WHY: every service has a health check so hosting platforms and monitors know it is alive."""
     return {"status": "ok", "providers": [p.name for p in get_settings().providers]}
 
 
+@app.post("/auth/login", response_model=LoginResponse)
+def login(request: LoginRequest) -> LoginResponse:
+    with get_connection() as conn:
+        user = auth.authenticate(conn, request.email, request.password)
+    if user is None:
+        raise HTTPException(status_code=401, detail="Wrong email or password.")
+    return LoginResponse(access_token=auth.create_token(user), role=user.role, name=user.name)
+
+
 @app.post("/chat", response_model=ChatResponse)
-def chat(request: ChatRequest) -> ChatResponse:
+def chat(request: ChatRequest, user: auth.User = Depends(current_customer)) -> ChatResponse:
     try:
         router = get_router()
     except LLMUnavailableError as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
     with get_connection() as conn:
-        # One function runs the whole journey: agent, answer check, ticket triage.
+        # The customer comes from the TOKEN, never from the request body.
         result = handle_message(
-            conn, router, get_embedder(), request.customer_email, request.message,
+            conn, router, get_embedder(), user.email, request.message,
             history=[m.model_dump() for m in request.history],
         )
 
@@ -123,3 +151,23 @@ def chat(request: ChatRequest) -> ChatResponse:
         tickets=[{"ticket_id": tid, **t.model_dump(exclude={"draft_reply"})} for tid, t in result.tickets.items()],
         tool_calls=result.tool_calls,
     )
+
+
+@app.post("/conversations/end")
+def conversation_end(request: EndConversationRequest, user: auth.User = Depends(current_customer)) -> dict:
+    """Call when a chat is closed. Saves what is worth remembering about the customer.
+
+    WHY a separate call: memory is written once per conversation, not after every message.
+    In production this would run in the background (a queue), so the customer never waits for it.
+    """
+    with get_connection() as conn:
+        update = end_conversation(conn, get_router(), user.email, [m.model_dump() for m in request.history])
+    return update.model_dump()
+
+
+@app.get("/me/memory")
+def my_memory(user: auth.User = Depends(current_customer)) -> dict:
+    """What SupportPilot remembers about the signed-in customer, and their open tickets."""
+    with get_connection() as conn:
+        memory.ensure_schema(conn)
+        return memory.load_context(conn, user.email)

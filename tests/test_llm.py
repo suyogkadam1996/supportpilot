@@ -121,3 +121,30 @@ def test_settings_order_and_missing_keys(monkeypatch):
 
     monkeypatch.delenv("GROQ_API_KEY")
     assert [p.name for p in get_settings().providers] == ["gemini"]          # no key -> skipped
+
+
+def bad_request():
+    return openai.BadRequestError("Failed to call a function", response=httpx.Response(400, request=REQUEST),
+                                  body={"error": {"code": "tool_use_failed", "message": "Failed to call a function"}})
+
+
+def test_bad_request_is_retried_once_on_the_same_provider():
+    clients = {"groq": FakeClient([bad_request(), "second try works"]), "gemini": FakeClient([])}
+    router = make_router(clients)
+    assert router.chat.completions.create(messages=[]) == "second try works"
+    assert router.last_provider == "groq"
+
+
+def test_repeated_bad_request_moves_on_without_cooldown():
+    clock = {"t": 0.0}
+    clients = {"groq": FakeClient([bad_request(), bad_request(), "groq again"]), "gemini": FakeClient(["gemini answers"])}
+    router = make_router(clients, now=lambda: clock["t"])
+    assert router.chat.completions.create(messages=[]) == "gemini answers"
+    clock["t"] = 10  # seconds later: groq is NOT cooling down, a 400 says nothing about its health
+    assert router.chat.completions.create(messages=[]) == "groq again"
+
+
+def test_bad_requests_everywhere_end_in_polite_handoff():
+    clients = {"groq": FakeClient([bad_request(), bad_request()]), "gemini": FakeClient([bad_request(), bad_request()])}
+    with pytest.raises(LLMUnavailableError, match="tool_use_failed"):
+        make_router(clients).chat.completions.create(messages=[])
