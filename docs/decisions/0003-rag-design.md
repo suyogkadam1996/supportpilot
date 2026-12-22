@@ -1,6 +1,6 @@
 # ADR 0003: How the agent answers policy questions (RAG design)
 
-- **Status:** Accepted
+- **Status:** Accepted (threshold updated 2026-12-22, see below)
 - **Date:** 2026-12-21
 
 ## Context
@@ -30,6 +30,14 @@ few days" with nothing to support it. The customer brief sets a target of zero i
 **Trade-offs**
 - Meaning-based search can miss exact terms such as product codes. Adding keyword search (hybrid) is the
   natural next step if that becomes a problem.
-- The 0.3 threshold is deliberately permissive until the evaluation script provides real score ranges.
+- The threshold started at a deliberately permissive 0.3.
 - Prompt rules reduce invented details but don't guarantee their absence. An answer-level evaluation
   (planned in stage 7) will check this directly.
+
+## Update (2026-12-22): measured results and new threshold
+
+Evaluation with the real model (`scripts/eval_retrieval.py`): hit@1 **65%** (11/17), hit@3 **94%** (16/17),
+compared with 29% and 59% for a word-matching baseline on the same questions. Real questions scored ≥ 0.638,
+unrelated ones ≤ 0.538, so the minimum score was raised from 0.3 to **0.6**. Off-topic questions now return
+no sections at all. The one top-3 miss ("Can I send back a pan I don't like?" matched "Items that cannot be
+returned") is a candidate for hybrid search or reranking.

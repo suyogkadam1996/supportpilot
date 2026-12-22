@@ -14,17 +14,16 @@ from functools import lru_cache
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from app.agent import run_agent
 from app.config import get_settings
 from app.db import get_connection
 from app.llm import LLMRouter, LLMUnavailableError
 from app.rag import FastEmbedEmbedder
-from app.tools import make_tool_registry
+from app.pipeline import handle_message
 
 app = FastAPI(
     title="SupportPilot",
-    description="Agentic customer support for ShopEase (agent loop, provider fallback, policy search with citations).",
-    version="0.3.0",
+    description="Agentic customer support for ShopEase (agent loop, provider fallback, policy search with citations, answer checking, ticket triage).",
+    version="0.4.0",
 )
 
 
@@ -48,6 +47,9 @@ class ChatResponse(BaseModel):
     reply: str
     handed_off: bool
     provider: str | None  # which AI provider answered (useful for debugging)
+    answer_checked: bool  # did the reply checker review this answer?
+    answer_approved: bool | None  # its verdict (None = no check needed)
+    tickets: list[dict]  # tickets created and sorted in this turn (draft replies stay internal)
     tool_calls: list[dict]
 
 
@@ -79,11 +81,9 @@ def chat(request: ChatRequest) -> ChatResponse:
         raise HTTPException(status_code=500, detail=str(exc))
 
     with get_connection() as conn:
-        tools = make_tool_registry(conn, request.customer_email, get_embedder())
-        result = run_agent(
-            user_message=request.message,
-            tools=tools,
-            llm_client=router,
+        # One function runs the whole journey: agent, answer check, ticket triage.
+        result = handle_message(
+            conn, router, get_embedder(), request.customer_email, request.message,
             history=[m.model_dump() for m in request.history],
         )
 
@@ -91,5 +91,8 @@ def chat(request: ChatRequest) -> ChatResponse:
         reply=result.reply,
         handed_off=result.handed_off,
         provider=router.last_provider,
+        answer_checked=result.check is not None,
+        answer_approved=result.check.approved if result.check else None,
+        tickets=[{"ticket_id": tid, **t.model_dump(exclude={"draft_reply"})} for tid, t in result.tickets.items()],
         tool_calls=result.tool_calls,
     )

@@ -152,13 +152,14 @@ def search(
     embedder: Embedder,
     query: str,
     k: int = 3,
-    min_score: float = 0.3,
+    min_score: float = 0.6,
 ) -> list[dict[str, Any]]:
     """Return the k sections closest in meaning to the query.
 
     score = cosine similarity: 1.0 = same meaning, around 0 = unrelated.
-    WHY a low min_score: it only drops results that are clearly unrelated. The AI makes the final
-    judgement, and scripts/eval_retrieval.py shows real scores so this can be tuned with data.
+    WHY 0.6: measured with scripts/eval_retrieval.py on the real model. Real questions scored 0.638
+    or higher, unrelated ones (weather, pasta, a shop in Berlin) 0.538 or lower. 0.6 sits in the gap,
+    so off-topic questions get no results at all and there is nothing to build a wrong answer on.
     """
     vector = to_vector(embedder.embed_query(query))
     rows = conn.execute(

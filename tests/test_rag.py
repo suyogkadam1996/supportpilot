@@ -73,7 +73,7 @@ def conn():
 def test_search_finds_the_right_section(conn):
     embedder = FakeEmbedder()
     rag.store_chunks(conn, rag.load_policy_chunks(POLICIES), embedder)
-    results = rag.search(conn, embedder, "gift card validity years")
+    results = rag.search(conn, embedder, "gift card validity years", min_score=0.0)
     assert results[0]["doc_id"] == "gift-cards"
     assert results[0]["source"] == "Gift cards > Validity"
     assert 0 < results[0]["score"] <= 1
