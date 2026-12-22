@@ -135,12 +135,16 @@ def _button(at, label_start):
 def _manual_sign_in(at, email, password):
     at.text_input[0].input(email)
     at.text_input[1].input(password)
-    _button(at, "Sign in").click().run()
+    next(b for b in at.button if b.label == "Sign in" and not (b.key or "").startswith("demo-")).click().run()
+
+
+def _demo_sign_in(at, email):
+    next(b for b in at.button if b.key == f"demo-{email}").click().run()
 
 
 @pytest.fixture
 def demo_db(db):
-    """The one-click buttons use the published demo password, so set it for the demo accounts."""
+    """The demo buttons use the published demo password, so set it for the demo accounts."""
     db.execute("UPDATE customers SET password_hash = %s WHERE email = 'anna@example.com'", (auth.hash_password("shopease-demo"),))
     db.execute("""INSERT INTO staff_users (email, full_name, password_hash) VALUES ('agent@shopease.example', 'Sam Support', %s)
                   ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash""", (auth.hash_password("shopease-demo"),))
@@ -153,18 +157,22 @@ def fake_ai(monkeypatch):
     from app import memory, pipeline
     from app.pipeline import TurnResult
 
-    asked = []
+    asked, saved = [], []
     state = {"tickets": {}}
 
     def fake_handle_message(conn, router, embedder, email, message, history=None):
-        asked.append(message)
+        asked.append((message, list(history or [])))
         return TurnResult(reply="Your order has shipped.", handed_off=bool(state["tickets"]), tool_calls=[],
                           tickets=state["tickets"])
 
+    def fake_end_conversation(conn, router, email, history):
+        saved.append(history)
+        return memory.NO_CHANGE
+
     monkeypatch.setenv("GROQ_API_KEY", "test-key")  # the router needs a provider; no real call is made
     monkeypatch.setattr(pipeline, "handle_message", fake_handle_message)
-    monkeypatch.setattr(pipeline, "end_conversation", lambda *a, **k: memory.NO_CHANGE)
-    return asked, state
+    monkeypatch.setattr(pipeline, "end_conversation", fake_end_conversation)
+    return asked, state, saved
 
 
 def test_web_login_rejects_wrong_password(db):
@@ -173,27 +181,69 @@ def test_web_login_rejects_wrong_password(db):
     assert any("Wrong email or password" in e.value for e in at.error)
 
 
+def test_web_sign_in_page_shows_the_demo_accounts(db):
+    at = _app().run()
+    text = " ".join(m.value for m in at.markdown)
+    assert "Demo accounts" in text and "shopease-demo" in text
+    assert "anna@example.com" in text and "agent@shopease.example" in text
+
+
 def test_web_manual_sign_in_still_works(db, fake_ai):
     at = _app().run()
     _manual_sign_in(at, "anna@example.com", PASSWORD)
     assert "Hi Anna" in at.title[0].value
 
 
-def test_web_one_click_customer_and_example_question(demo_db, fake_ai):
-    asked, _ = fake_ai
+def test_web_demo_customer_and_example_question(demo_db, fake_ai):
+    asked, _, _ = fake_ai
     at = _app().run()
-    _button(at, "Open the customer view").click().run()
+    _demo_sign_in(at, "anna@example.com")
     assert "Hi Anna" in at.title[0].value
     _button(at, "📦 Where is my knife set?").click().run()
-    assert asked == ["Where is my knife set?"]               # the emoji is not sent to the AI
+    assert asked[0][0] == "Where is my knife set?"            # the emoji is not sent to the AI
     assert any("Your order has shipped." in m.value for m in at.markdown)
     at.chat_input[0].set_value("And how long do refunds take?").run()
-    assert asked[-1] == "And how long do refunds take?"
+    assert asked[-1][0] == "And how long do refunds take?"
 
 
-def test_web_full_tour_customer_ticket_to_staff_approval(demo_db, fake_ai):
+def _quiet_for_a_while(at):
+    at.session_state["last_answer_at"] = time.time() - 10  # pretend the customer read for 10 seconds
+    return at.run()
+
+
+def test_web_asks_anything_else_after_a_quiet_moment_then_continues(demo_db, fake_ai):
+    asked, _, _ = fake_ai
+    at = _app().run()
+    _demo_sign_in(at, "anna@example.com")
+    at.chat_input[0].set_value("Where is my order?").run()
+    assert not any("anything else" in m.value for m in at.markdown)   # not straight away
+    _quiet_for_a_while(at)
+    assert any("Is there anything else we can help you with?" in m.value for m in at.markdown)
+    _button(at, "Yes, I have another question").click().run()
+    assert any("Of course!" in m.value for m in at.markdown)
+    assert any(b.label.startswith("📦") for b in at.button)          # example questions again
+    at.chat_input[0].set_value("How long do refunds take?").run()
+    history = asked[-1][1]
+    assert not any("anything else" in m["content"] for m in history)  # chat-window lines aren't sent to the AI
+
+
+def test_web_end_chat_says_goodbye_and_saves_memory(demo_db, fake_ai):
+    _, _, saved = fake_ai
+    at = _app().run()
+    _demo_sign_in(at, "anna@example.com")
+    at.chat_input[0].set_value("Where is my order?").run()
+    _quiet_for_a_while(at)
+    _button(at, "No, end the chat").click().run()
+    assert any("Thank you for contacting ShopEase support, Anna" in m.value for m in at.markdown)
+    assert at.chat_input[0].disabled                                  # the conversation is closed
+    assert len(saved) == 1 and saved[0][0]["content"] == "Where is my order?"  # memory saved once, without UI lines
+    _button(at, "Start a new conversation").click().run()
+    assert not at.chat_input[0].disabled
+
+
+def test_web_ticket_to_support_team_approval(demo_db, fake_ai):
     from app.triage import FALLBACK, ensure_schema
-    _, state = fake_ai
+    _, state, _ = fake_ai
     ensure_schema(demo_db)
     ticket_id = demo_db.execute(
         """INSERT INTO tickets (customer_id, subject, description, priority, category, sentiment, summary,
@@ -204,11 +254,11 @@ def test_web_full_tour_customer_ticket_to_staff_approval(demo_db, fake_ai):
     state["tickets"] = {ticket_id: FALLBACK}
     try:
         at = _app().run()
-        _button(at, "Open the customer view").click().run()
+        _demo_sign_in(at, "anna@example.com")
         _button(at, "💥 My pan arrived cracked!").click().run()
-        _button(at, "Switch to the support team's view").click().run()  # the tour's next step
+        _button(at, "See it as the support team").click().run()
         assert at.title[0].value == "Review queue"
-        assert any("yours" in e.label for e in at.expander)               # the visitor's own ticket is marked
+        assert any("yours" in e.label for e in at.expander)
         _button(at, "✅ Approve and send").click().run()
         assert any(f"Ticket #{ticket_id}" in s.value for s in at.success)
         row = demo_db.execute("SELECT review_status, final_reply FROM tickets WHERE id = %s", (ticket_id,)).fetchone()
@@ -217,32 +267,23 @@ def test_web_full_tour_customer_ticket_to_staff_approval(demo_db, fake_ai):
         demo_db.execute("DELETE FROM tickets WHERE id = %s", (ticket_id,))
 
 
-def test_web_labels_the_prototype_and_each_view(demo_db, fake_ai):
+def test_web_demo_support_team(demo_db, fake_ai):
     at = _app().run()
-    _button(at, "Open the customer view").click().run()
-    assert any("Prototype demo: the customer's view" in i.value for i in at.info)
-    assert any("Demo shortcuts" in m.value for m in at.markdown)
-    _button(at, "Switch to the support team's view").click().run()
-    assert any("Prototype demo: the support team's view" in i.value for i in at.info)
+    _demo_sign_in(at, "agent@shopease.example")
+    assert at.title[0].value == "Review queue"
 
 
 def test_web_without_demo_mode_shows_only_the_real_experience(db, fake_ai, monkeypatch):
     monkeypatch.setenv("DEMO_MODE", "false")
     at = _app().run()
-    assert not any(b.label.startswith("Open the") for b in at.button)    # no one-click demo accounts
+    assert not any((b.key or "").startswith("demo-") for b in at.button)   # no sample-account buttons
+    assert not any("Demo accounts" in m.value for m in at.markdown)
     _manual_sign_in(at, "anna@example.com", PASSWORD)
     assert "Hi Anna" in at.title[0].value
-    assert not at.info                                                     # no prototype banner
-    assert not any("Demo shortcuts" in m.value for m in at.markdown)       # no example questions
+    assert not any("Example questions" in m.value for m in at.markdown)
     at.chat_input[0].set_value("Where is my order?").run()
     assert any("Your order has shipped." in m.value for m in at.markdown)
-    assert not any("Behind the scenes" in e.label for e in at.expander)    # no internal details
-
-
-def test_web_one_click_support_team(demo_db, fake_ai):
-    at = _app().run()
-    _button(at, "Open the support team view").click().run()
-    assert at.title[0].value == "Review queue"
+    assert not any("Behind the scenes" in e.label for e in at.expander)
 
 
 # ---------- the evaluation grader ----------

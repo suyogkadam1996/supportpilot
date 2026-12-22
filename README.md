@@ -6,14 +6,14 @@ The shop, ShopEase, is fictional, and all data in this repository is synthetic.
 
 ## Try it in 1 minute
 
-**[Open the live demo](https://supportpilot-ugxqoq3femz3gpumf9ghoq.streamlit.app/)** (no sign-up; all data is synthetic). If the app has been idle, it takes up to a minute to wake up.
+**[Open the live demo](https://supportpilot-ugxqoq3femz3gpumf9ghoq.streamlit.app/)**: no sign-up, sample data only. If the app has been idle, it takes up to a minute to wake up.
 
-The demo is a prototype that shows the system from both sides, with sample accounts: the **customer's view** (the support chat a shopper uses) and the **support team's view** (the internal review tool). Demo-only helpers, such as example questions and a "behind the scenes" panel, are labelled in the app.
+1. On the sign-in page, click **Sign in as Anna** (a sample customer).
+2. Ask a question, or click an example such as **Where is my knife set?** or **How long do refunds take?**. Open **Behind the scenes** to see the tools used and the answer check.
+3. Click **My pan arrived cracked!**. A ticket is created, sorted, and given a draft reply.
+4. Click **See it as the support team**, read the AI's draft, edit it if you like, and **approve** it. Nothing reaches the customer until a person does.
 
-1. Click **Open the customer view**. You're signed in as Anna, a sample customer.
-2. Ask a question, or click an example such as **Where is my knife set?** or **How long do refunds take?**. The **Behind the scenes** panel shows the tools used and the answer check.
-3. Click **My pan arrived cracked!**. A ticket is created, sorted and given a draft reply.
-4. Click **Switch to the support team's view**, read the AI's draft, edit it if you like, and **approve** it. Nothing reaches the customer until a person does.
+After an answer, if you stay quiet for a few seconds, the assistant asks whether there's anything else. Ending the chat closes the conversation and saves what it should remember about you for next time.
 
 ## The problem
 
@@ -87,7 +87,7 @@ Policy documents are prepared ahead of time: each one is split into sections, ev
 | **A separate MCP server for support staff** | Staff handle many customers, so their tools take a customer email; customers' tools never do. Seven tools, six read-only, one that creates tickets, and nothing that moves money or deletes data. Both servers share the same business logic and ownership checks. See [ADR 0006](docs/decisions/0006-mcp-server.md). |
 | **Drafts are never sent automatically** | The model does the sorting and writing; a person approves. Edits are tracked separately from approvals to measure draft quality. |
 | **Identity comes from sign-in, not from the request** | Passwords are stored as salted scrypt hashes. The API issues signed, expiring tokens (JWT, 8 hours) and reads the customer from the token, so a client can't ask for someone else's data by changing a field. Customers and staff have separate roles. See [ADR 0007](docs/decisions/0007-web-app-sign-in-and-evaluation.md). |
-| **Web app on the same pipeline** | Streamlit keeps the interface in Python. It calls the same pipeline as the API, so behaviour is identical. In demo mode it adds one-click sample accounts, example questions and a panel showing how each answer was produced, all labelled as demo-only. `DEMO_MODE=false` removes them and leaves only what a real customer or colleague would see. A per-session message cap protects the free-tier quota. |
+| **Web app on the same pipeline** | Streamlit keeps the interface in Python. It calls the same pipeline as the API, so behaviour is identical. In demo mode it shows the sample accounts on the sign-in page, example questions, and a panel explaining how each answer was produced; `DEMO_MODE=false` removes them. After each answer, a short pause triggers an "anything else?" follow-up, and ending the chat saves the customer's memory. A per-session message cap protects the free-tier quota. |
 | **End-to-end evaluation against the brief's targets** | 50 labelled conversations run through the real pipeline and model, each inside a database transaction that is rolled back, and are scored for deflection, accuracy, correct handoffs and data leaks. Keyword grading is strict and transparent; failures are listed for review. |
 | **Tests use a scripted model** | The agent's logic is tested quickly, for free and with repeatable results. Retrieval quality is measured separately against a fixed set of questions. |
 
