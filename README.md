@@ -4,6 +4,8 @@ An AI support agent for an online shop's help desk. It answers order questions f
 
 The shop, ShopEase, is fictional, and all data in this repository is synthetic.
 
+**Live demo:** *link added after deployment* · demo accounts are listed on the sign-in page.
+
 ## The problem
 
 ShopEase's support team spends most of its day on the same few questions: *Where is my order? How do I return this? When will my refund arrive?* Customers who write in the evening wait until the next working day, and tickets arrive without any priority, so urgent issues sit next to simple ones.
@@ -102,12 +104,13 @@ End-to-end quality is measured with `scripts/eval_conversations.py` on 50 labell
 
 | Metric | Target | Result |
 |---|---|---|
-| Deflection rate (solved without a person) | ≥ 60% | *pending first full run* |
-| Answer accuracy (expected facts present) | ≥ 90% | *pending* |
-| Correct handoffs (cases that need a person) | 100% | *pending* |
-| Wrong-data incidents | 0 | *pending* |
+| Deflection rate (solved without a person) | ≥ 60% | 90% |
+| Answer accuracy (expected facts present) | ≥ 90% | 95% |
+| Correct handoffs (cases that need a person) | 100% | 100% |
+| Wrong-data incidents | 0 | 0 |
+| Average response time | — | 4.3 s (slowest 5%: 15.8 s) |
 
-Per-case results are saved in `data/eval/results/`.
+First run: 21 of the 50 cases were scored; the other 29 hit free-tier rate limits and were excluded rather than counted as failures. A full run is pending. Per-case results are saved in `data/eval/results/`.
 
 ## Running it
 
@@ -134,6 +137,16 @@ python -m uvicorn app.main:app --reload   # start the API; interactive docs at /
 Demo accounts (synthetic data), password `shopease-demo`: customers `anna@example.com`, `ravi@example.com`, `lucia@example.com`; support team `agent@shopease.example`.
 
 To call the API, sign in with `POST /auth/login` and send the returned token as `Authorization: Bearer <token>`. On `/docs`, use the **Authorize** button.
+
+### Deploying the demo
+
+The public demo runs on free tiers: the web app on **Streamlit Community Cloud**, the database on **Neon** (serverless PostgreSQL with pgvector).
+
+1. Create a Neon project and copy its connection string.
+2. Set up the database from a codespace: `python scripts/setup_database.py --cloud`. It asks for the connection string without displaying it, then creates the tables, sample data, policy search index and demo accounts. Running it again is safe.
+3. On Streamlit Community Cloud, deploy this repository with `ui/app.py` as the main file, and add the secrets `DATABASE_URL`, `GROQ_API_KEY` and optionally `LLM_API_KEY`. The app copies them into environment variables at start-up.
+
+See [ADR 0008](docs/decisions/0008-free-tier-deployment.md) for the reasoning and limits.
 
 ### Connecting an MCP client
 
@@ -176,13 +189,14 @@ tests/          automated tests
 | 5 | Per-customer memory across conversations | Done |
 | 6 | Staff tools exposed through MCP | Done |
 | 7 | Web app, sign-in, end-to-end evaluation | Done |
-| 8 | Public deployment | Next |
+| 8 | Public deployment (Streamlit Community Cloud + Neon) | In progress |
 
 ## Current limitations
 
 - Demo accounts share one password, and there is no sign-up, password reset or account lockout after repeated failed sign-ins.
 - Document search uses meaning only. Exact terms such as product codes would benefit from adding keyword search (hybrid search).
-- Free-tier providers have rate limits, so the setup is suitable for development, not production traffic.
+- Free-tier providers have rate limits, so the setup is suitable for development and demos, not production traffic.
+- The public demo has shared accounts: any visitor can use the staff review page. It holds only synthetic data. The hosted app sleeps after 12 hours without visitors and takes a moment to wake.
 - Checked answers take two model calls. The end-to-end evaluation measures the whole pipeline; the checker's own accuracy hasn't been measured separately.
 - The evaluation grades answers by keywords, which can fail a correct answer phrased in an unexpected way.
 - Reviewed replies are stored, not emailed; sending is simulated.

@@ -19,7 +19,19 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # so "import app" works
 
+import os  # noqa: E402
+
 import streamlit as st  # noqa: E402
+
+# WHY: on Streamlit Community Cloud, settings (API keys, database address) are entered as "secrets".
+# The rest of the app reads settings from environment variables, so copy the secrets there once.
+# In Codespaces there are no Streamlit secrets, and this does nothing.
+try:
+    for _key, _value in st.secrets.items():
+        if isinstance(_value, str):
+            os.environ.setdefault(_key, _value)
+except Exception:
+    pass
 
 from app import auth, memory, review  # noqa: E402
 from app.config import get_settings  # noqa: E402
