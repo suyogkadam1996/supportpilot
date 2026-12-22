@@ -4,7 +4,16 @@ An AI support agent for an online shop's help desk. It answers order questions f
 
 The shop, ShopEase, is fictional, and all data in this repository is synthetic.
 
-**Live demo:** [supportpilot.streamlit.app](https://supportpilot-ugxqoq3femz3gpumf9ghoq.streamlit.app/) · demo accounts are listed on the sign-in page. The app sleeps when unused, so the first load can take a moment.
+## Try it in 1 minute
+
+**[Open the live demo](https://supportpilot-ugxqoq3femz3gpumf9ghoq.streamlit.app/)** (no sign-up; all data is synthetic). If the app has been idle, it takes up to a minute to wake up.
+
+The demo is a prototype that shows the system from both sides, with sample accounts: the **customer's view** (the support chat a shopper uses) and the **support team's view** (the internal review tool). Demo-only helpers, such as example questions and a "behind the scenes" panel, are labelled in the app.
+
+1. Click **Open the customer view**. You're signed in as Anna, a sample customer.
+2. Ask a question, or click an example such as **Where is my knife set?** or **How long do refunds take?**. The **Behind the scenes** panel shows the tools used and the answer check.
+3. Click **My pan arrived cracked!**. A ticket is created, sorted and given a draft reply.
+4. Click **Switch to the support team's view**, read the AI's draft, edit it if you like, and **approve** it. Nothing reaches the customer until a person does.
 
 ## The problem
 
@@ -78,7 +87,7 @@ Policy documents are prepared ahead of time: each one is split into sections, ev
 | **A separate MCP server for support staff** | Staff handle many customers, so their tools take a customer email; customers' tools never do. Seven tools, six read-only, one that creates tickets, and nothing that moves money or deletes data. Both servers share the same business logic and ownership checks. See [ADR 0006](docs/decisions/0006-mcp-server.md). |
 | **Drafts are never sent automatically** | The model does the sorting and writing; a person approves. Edits are tracked separately from approvals to measure draft quality. |
 | **Identity comes from sign-in, not from the request** | Passwords are stored as salted scrypt hashes. The API issues signed, expiring tokens (JWT, 8 hours) and reads the customer from the token, so a client can't ask for someone else's data by changing a field. Customers and staff have separate roles. See [ADR 0007](docs/decisions/0007-web-app-sign-in-and-evaluation.md). |
-| **Web app on the same pipeline** | Streamlit keeps the interface in Python. It calls the same pipeline as the API, so behaviour is identical, and shows how each answer was produced (tools, answer check, tickets), which helps with trust and debugging. A per-session message cap protects the free-tier quota. |
+| **Web app on the same pipeline** | Streamlit keeps the interface in Python. It calls the same pipeline as the API, so behaviour is identical. In demo mode it adds one-click sample accounts, example questions and a panel showing how each answer was produced, all labelled as demo-only. `DEMO_MODE=false` removes them and leaves only what a real customer or colleague would see. A per-session message cap protects the free-tier quota. |
 | **End-to-end evaluation against the brief's targets** | 50 labelled conversations run through the real pipeline and model, each inside a database transaction that is rolled back, and are scored for deflection, accuracy, correct handoffs and data leaks. Keyword grading is strict and transparent; failures are listed for review. |
 | **Tests use a scripted model** | The agent's logic is tested quickly, for free and with repeatable results. Retrieval quality is measured separately against a fixed set of questions. |
 
@@ -124,7 +133,7 @@ The project runs in GitHub Codespaces, so nothing needs to be installed locally.
 ```bash
 python scripts/ingest_docs.py             # load the policy documents (once, and after edits)
 python scripts/create_demo_users.py       # set the demo passwords and create a staff account
-streamlit run ui/app.py                   # the web app (port 8501)
+streamlit run ui/app.py                   # the web app (port 8501); DEMO_MODE=false hides demo helpers
 python -m pytest                          # run the tests
 python scripts/eval_retrieval.py          # measure search quality
 python scripts/eval_conversations.py      # end-to-end evaluation (50 conversations)

@@ -128,35 +128,120 @@ def _app():
     return AppTest.from_file(str(ROOT / "ui" / "app.py"), default_timeout=30)
 
 
+def _button(at, label_start):
+    return next(b for b in at.button if b.label.startswith(label_start))
+
+
+def _manual_sign_in(at, email, password):
+    at.text_input[0].input(email)
+    at.text_input[1].input(password)
+    _button(at, "Sign in").click().run()
+
+
+@pytest.fixture
+def demo_db(db):
+    """The one-click buttons use the published demo password, so set it for the demo accounts."""
+    db.execute("UPDATE customers SET password_hash = %s WHERE email = 'anna@example.com'", (auth.hash_password("shopease-demo"),))
+    db.execute("""INSERT INTO staff_users (email, full_name, password_hash) VALUES ('agent@shopease.example', 'Sam Support', %s)
+                  ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash""", (auth.hash_password("shopease-demo"),))
+    return db
+
+
+@pytest.fixture
+def fake_ai(monkeypatch):
+    """Replace the AI parts so web tests make no model calls."""
+    from app import memory, pipeline
+    from app.pipeline import TurnResult
+
+    asked = []
+    state = {"tickets": {}}
+
+    def fake_handle_message(conn, router, embedder, email, message, history=None):
+        asked.append(message)
+        return TurnResult(reply="Your order has shipped.", handed_off=bool(state["tickets"]), tool_calls=[],
+                          tickets=state["tickets"])
+
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")  # the router needs a provider; no real call is made
+    monkeypatch.setattr(pipeline, "handle_message", fake_handle_message)
+    monkeypatch.setattr(pipeline, "end_conversation", lambda *a, **k: memory.NO_CHANGE)
+    return asked, state
+
+
 def test_web_login_rejects_wrong_password(db):
     at = _app().run()
-    at.text_input[0].input("anna@example.com")
-    at.text_input[1].input("wrong")
-    at.button[0].click().run()
+    _manual_sign_in(at, "anna@example.com", "wrong")
     assert any("Wrong email or password" in e.value for e in at.error)
 
 
-def test_web_customer_can_sign_in_and_chat(db, monkeypatch):
-    from app import pipeline
-    from app.pipeline import TurnResult
-
-    monkeypatch.setenv("GROQ_API_KEY", "test-key")  # the router needs a provider; no real call is made
-    monkeypatch.setattr(pipeline, "handle_message",
-                        lambda *a, **k: TurnResult(reply="Your order has shipped.", handed_off=False, tool_calls=[]))
+def test_web_manual_sign_in_still_works(db, fake_ai):
     at = _app().run()
-    at.text_input[0].input("anna@example.com")
-    at.text_input[1].input(PASSWORD)
-    at.button[0].click().run()
+    _manual_sign_in(at, "anna@example.com", PASSWORD)
     assert "Hi Anna" in at.title[0].value
+
+
+def test_web_one_click_customer_and_example_question(demo_db, fake_ai):
+    asked, _ = fake_ai
+    at = _app().run()
+    _button(at, "Open the customer view").click().run()
+    assert "Hi Anna" in at.title[0].value
+    _button(at, "📦 Where is my knife set?").click().run()
+    assert asked == ["Where is my knife set?"]               # the emoji is not sent to the AI
+    assert any("Your order has shipped." in m.value for m in at.markdown)
+    at.chat_input[0].set_value("And how long do refunds take?").run()
+    assert asked[-1] == "And how long do refunds take?"
+
+
+def test_web_full_tour_customer_ticket_to_staff_approval(demo_db, fake_ai):
+    from app.triage import FALLBACK, ensure_schema
+    _, state = fake_ai
+    ensure_schema(demo_db)
+    ticket_id = demo_db.execute(
+        """INSERT INTO tickets (customer_id, subject, description, priority, category, sentiment, summary,
+                                draft_reply, draft_sources, triage_confidence, triaged_at)
+           VALUES (1, 'Cracked pan', 'My pan arrived cracked', 'high', 'damaged_or_wrong_item', 'negative',
+                   'Pan arrived cracked.', 'We are sorry! A replacement is on its way. The ShopEase team',
+                   '[]', 0.9, now()) RETURNING id""").fetchone()["id"]
+    state["tickets"] = {ticket_id: FALLBACK}
+    try:
+        at = _app().run()
+        _button(at, "Open the customer view").click().run()
+        _button(at, "💥 My pan arrived cracked!").click().run()
+        _button(at, "Switch to the support team's view").click().run()  # the tour's next step
+        assert at.title[0].value == "Review queue"
+        assert any("yours" in e.label for e in at.expander)               # the visitor's own ticket is marked
+        _button(at, "✅ Approve and send").click().run()
+        assert any(f"Ticket #{ticket_id}" in s.value for s in at.success)
+        row = demo_db.execute("SELECT review_status, final_reply FROM tickets WHERE id = %s", (ticket_id,)).fetchone()
+        assert row["review_status"] == "approved" and row["final_reply"].startswith("We are sorry")
+    finally:
+        demo_db.execute("DELETE FROM tickets WHERE id = %s", (ticket_id,))
+
+
+def test_web_labels_the_prototype_and_each_view(demo_db, fake_ai):
+    at = _app().run()
+    _button(at, "Open the customer view").click().run()
+    assert any("Prototype demo: the customer's view" in i.value for i in at.info)
+    assert any("Demo shortcuts" in m.value for m in at.markdown)
+    _button(at, "Switch to the support team's view").click().run()
+    assert any("Prototype demo: the support team's view" in i.value for i in at.info)
+
+
+def test_web_without_demo_mode_shows_only_the_real_experience(db, fake_ai, monkeypatch):
+    monkeypatch.setenv("DEMO_MODE", "false")
+    at = _app().run()
+    assert not any(b.label.startswith("Open the") for b in at.button)    # no one-click demo accounts
+    _manual_sign_in(at, "anna@example.com", PASSWORD)
+    assert "Hi Anna" in at.title[0].value
+    assert not at.info                                                     # no prototype banner
+    assert not any("Demo shortcuts" in m.value for m in at.markdown)       # no example questions
     at.chat_input[0].set_value("Where is my order?").run()
     assert any("Your order has shipped." in m.value for m in at.markdown)
+    assert not any("Behind the scenes" in e.label for e in at.expander)    # no internal details
 
 
-def test_web_staff_sees_the_review_queue(db):
+def test_web_one_click_support_team(demo_db, fake_ai):
     at = _app().run()
-    at.text_input[0].input("test-agent@shopease.example")
-    at.text_input[1].input(PASSWORD)
-    at.button[0].click().run()
+    _button(at, "Open the support team view").click().run()
     assert at.title[0].value == "Review queue"
 
 
