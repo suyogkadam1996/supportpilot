@@ -2,6 +2,8 @@
 
 How SupportPilot is put together, and why. For setup and commands, see [development.md](development.md). For the problem it solves and its success targets, see the [customer brief](customer-brief.md).
 
+![Architecture](images/architecture.png)
+
 ## Components
 
 | Component | File(s) | Responsibility |
@@ -22,6 +24,9 @@ How SupportPilot is put together, and why. For setup and commands, see [developm
 | MCP server | `app/mcp_server.py` | Staff tools for any MCP client: six read-only, one that creates tickets |
 
 ## The journey of one message
+
+The business view is the [process flow](images/process-flow.png). The technical view of the same journey:
+
 
 ```mermaid
 sequenceDiagram

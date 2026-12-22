@@ -25,37 +25,19 @@ Built for **ShopEase**, a fictional home and kitchen shop. All data is synthetic
 
 ## How it works
 
-```mermaid
-flowchart TB
-    C([Customer]) --> W[Web app]
-    S([Support team]) --> W
-    O([Other systems]) --> API[REST API]
-    X([Staff AI assistant]) --> MCP[MCP server<br/>staff tools]
+![Process flow: one support conversation from sign-in to sign-out, with the support team's review](docs/images/process-flow.png)
 
-    W --> P
-    API --> P
+1. The customer signs in and asks a question. Their identity comes from the sign-in, never from the message.
+2. SupportPilot loads what it remembers about the customer, and the AI agent looks up orders or searches the shop's policies (up to five steps).
+3. A separate **answer check** confirms that every fact is backed by that data. If it isn't, or a person is needed, a **ticket** is created with a draft reply.
+4. A support colleague approves, edits or rejects the draft. Nothing is sent without a person.
+5. When the customer has nothing else to ask, the chat ends with a thank-you, and the service saves what to remember next time.
 
-    subgraph P[Message pipeline]
-        direction LR
-        M[1 · Customer<br/>memory] --> A[2 · Agent loop<br/>with tools] --> CH[3 · Answer<br/>check] --> TR[4 · Ticket triage<br/>+ draft reply]
-    end
+## Architecture
 
-    P <--> R[LLM router<br/>timeouts · fallback]
-    R --> G[Groq]
-    R -.->|backup| GM[Gemini]
+![Architecture: people, interfaces, the message pipeline, AI models and data](docs/images/architecture.png)
 
-    P --> DB[(PostgreSQL + pgvector<br/>orders · tickets<br/>memories · policy index)]
-    MCP --> DB
-    W -.->|review queue| DB
-```
-
-1. A signed-in customer's message reaches the pipeline, from the web app or the API. Their identity comes from the sign-in, never from the message.
-2. The **agent** calls tools to look up orders or search the policies, and repeats until it can answer (at most five steps).
-3. A separate **answer check** compares every fact in the reply with the data the agent received. Unsupported answers are held back.
-4. Anything that needs a person becomes a **ticket**: sorted, with a draft reply grounded in the policies. A person approves, edits or rejects it.
-5. When the chat ends, the service saves what is worth **remembering** about the customer.
-
-More detail, including a step-by-step diagram of one message, is in [docs/architecture.md](docs/architecture.md).
+Three interfaces (web app, REST API, MCP server) share one message pipeline and one PostgreSQL database. The LLM router hides the model provider, so Groq can fail over to Gemini without code changes. Details, including a step-by-step sequence of one message and the security model, are in [docs/architecture.md](docs/architecture.md).
 
 ## Results
 
@@ -108,7 +90,7 @@ data/      policy documents and evaluation sets
 db/        schema, sample data and migrations
 scripts/   setup, evaluations, review tool, terminal chat, MCP client
 tests/     automated tests
-docs/      customer brief, architecture, development guide, decision records
+docs/      customer brief, architecture, development guide, decision records, diagrams
 ```
 
 ## Limitations
