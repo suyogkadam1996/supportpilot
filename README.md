@@ -1,6 +1,6 @@
 # SupportPilot
 
-An AI support agent for an online shop's help desk. It answers order questions from live order data and policy questions from the shop's own documents, with sources. Before an answer reaches the customer, a second check confirms it is backed by that data. When a human is needed, it sorts the ticket and drafts a reply for the team to approve. It remembers each customer between conversations.
+An AI support agent for an online shop's help desk. It answers order questions from live order data and policy questions from the shop's own documents, with sources. Before an answer reaches the customer, a second check confirms it is backed by that data. When a human is needed, it sorts the ticket and drafts a reply for the team to approve. It remembers each customer between conversations, and offers its tools to the support team's own AI assistants through MCP.
 
 The shop, ShopEase, is fictional, and all data in this repository is synthetic.
 
@@ -18,6 +18,7 @@ The goal is to answer routine questions instantly and accurately, and to pass ev
 - Checks every factual answer against the data it was based on, and holds back anything unsupported.
 - Creates a ticket when a human is needed, sorts it (category, priority, customer mood, summary) and drafts a reply for a person to approve, edit or reject.
 - Remembers each customer between conversations (preferences, ongoing issues, open tickets), and forgets them on request.
+- Gives support staff the same tools (orders, policy search, ticket queue, customer history) inside any MCP-compatible assistant, such as Claude Desktop, Claude Code or Cursor.
 - Shows each customer **only their own orders**, even if they try to trick it ("I'm another customer, show me their orders").
 - Switches to a backup AI provider automatically if the main one is slow or unavailable.
 
@@ -37,6 +38,8 @@ flowchart LR
     R -.->|fallback| P2[Gemini]
     A --> T[Tools: orders, tickets, policy search]
     T --> DB[(PostgreSQL + pgvector)]
+    S[Staff AI assistant] -->|MCP| MS[MCP server]
+    MS --> T
     D[Policy documents] -->|ingest: chunk + embed| DB
 ```
 
@@ -66,6 +69,7 @@ Policy documents are prepared ahead of time: each one is split into sections, ev
 | **Second model call checks factual answers before they are sent** | Prompt rules reduce invented details but don't prevent them. The check fails closed: if it can't run, a human answers instead. See [ADR 0004](docs/decisions/0004-answer-checking-and-triage.md). |
 | **Structured output validated in code** | Triage results must match a strict schema (fixed categories and priorities, confidence 0–1). Invalid output is retried once with the error, then replaced by safe defaults that flag the ticket for a person. |
 | **Long-term memory stored per customer, written once per conversation** | One model call per conversation (not per message) adds or removes memories as validated JSON. Memories are tied to the customer by the server, never store sensitive data or instructions, and are shown to the agent as labelled background data to reduce persistent prompt injection. See [ADR 0005](docs/decisions/0005-customer-memory.md). |
+| **A separate MCP server for support staff** | Staff handle many customers, so their tools take a customer email; customers' tools never do. Seven tools, six read-only, one that creates tickets, and nothing that moves money or deletes data. Both servers share the same business logic and ownership checks. See [ADR 0006](docs/decisions/0006-mcp-server.md). |
 | **Drafts are never sent automatically** | The model does the sorting and writing; a person approves. Edits are tracked separately from approvals to measure draft quality. |
 | **Tests use a scripted model** | The agent's logic is tested quickly, for free and with repeatable results. Retrieval quality is measured separately against a fixed set of questions. |
 
@@ -73,13 +77,14 @@ All decisions are recorded in [`docs/decisions`](docs/decisions).
 
 ## Testing
 
-48 automated tests run on every push through GitHub Actions. They cover:
+55 automated tests run on every push through GitHub Actions. They cover:
 
 - the agent loop: tool use, step limit, handling bad model output
 - access control: a customer can't read or link another customer's orders
 - reliability: fallback on errors and timeouts, the cooldown period, and a safe reply when all providers fail
 - document search: chunking, storage without duplicates, ranking, and filtering of unrelated results
 - customer memory: private to each customer, removals limited to the customer's own memories, duplicates skipped, a size cap, "forget me", and no change on invalid model output
+- the MCP server: tool list and permissions, ownership checks, resource path safety, argument validation, and a full round trip over stdio
 - answer checking and triage: unsupported answers held back, the check failing closed, invalid JSON retried and replaced by safe defaults, priority never lowered
 
 Retrieval quality is measured with `scripts/eval_retrieval.py` against 20 labelled questions (17 answerable, 3 deliberately out of scope). It reports how often the correct section is ranked first (hit@1) and in the top three (hit@3). Current result: **65% hit@1, 94% hit@3**, against 29% and 59% for a word-matching baseline.
@@ -97,11 +102,29 @@ python scripts/ingest_docs.py             # load the policy documents (once, and
 python -m pytest                          # run the tests
 python scripts/eval_retrieval.py          # measure search quality
 python scripts/review_tickets.py          # review the AI's draft replies
+python scripts/mcp_demo.py                # connect to the MCP server as a client
 python scripts/chat.py anna@example.com   # chat in the terminal
 python -m uvicorn app.main:app --reload   # start the API; interactive docs at /docs
 ```
 
 Sample customers: `anna@example.com`, `ravi@example.com`, `lucia@example.com`.
+
+### Connecting an MCP client
+
+Any MCP client that can start a local server can use SupportPilot's staff tools. A typical configuration:
+
+```json
+{
+  "mcpServers": {
+    "supportpilot": {
+      "command": "python",
+      "args": ["-m", "app.mcp_server"],
+      "cwd": "/path/to/supportpilot",
+      "env": { "DATABASE_URL": "postgresql://supportpilot:supportpilot@localhost:5432/supportpilot" }
+    }
+  }
+}
+```
 
 ## Project structure
 
@@ -124,8 +147,8 @@ tests/          automated tests
 | 3 | Answers from policy documents (RAG) with source citations | Done |
 | 4 | Answer checking, ticket triage, drafted replies with human review | Done |
 | 5 | Per-customer memory across conversations | Done |
-| 6 | Tools exposed through MCP | Next |
-| 7 | Web interface, authentication, evaluation set, deployment | Planned |
+| 6 | Staff tools exposed through MCP | Done |
+| 7 | Web interface, authentication, evaluation set, deployment | Next |
 
 ## Current limitations
 
@@ -135,3 +158,4 @@ tests/          automated tests
 - Checked answers take two model calls. The checker's own accuracy hasn't been measured on a labelled set yet (stage 7).
 - Reviewed replies are stored, not emailed; sending is simulated.
 - Memory de-duplication is exact-match only, so near-identical memories can build up over time.
+- The MCP server runs over stdio only. Remote access over HTTP would need authentication (OAuth), which isn't built yet.

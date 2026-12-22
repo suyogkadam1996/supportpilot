@@ -7,3 +7,4 @@ python-dotenv>=1.0      # reads settings from a .env file
 pytest>=8.0             # runs our tests
 httpx>=0.27             # needed by FastAPI's test client
 fastembed>=0.4          # runs the embedding model on the CPU (for RAG)
+mcp>=2.3,<3              # Model Context Protocol: offer our tools to any AI app
