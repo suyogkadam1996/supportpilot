@@ -102,7 +102,7 @@ def load_context(conn: psycopg.Connection, customer_email: str) -> dict[str, Any
     # WHY open tickets too: they're already in the database, always up to date, and answer the most
     # common follow-up question: "what happened with my complaint?"
     tickets = conn.execute(
-        """SELECT id, subject, priority, status, review_status, created_at::date AS date FROM tickets
+        """SELECT id, subject, priority, status, created_at::date AS date FROM tickets
            WHERE customer_id = %s AND status IN ('open', 'in_progress')
            ORDER BY created_at DESC LIMIT 5""",
         (customer_id,),
