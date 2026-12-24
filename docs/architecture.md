@@ -98,6 +98,7 @@ The reasoning behind each choice. Full records, with alternatives and trade-offs
 | **Access control enforced in the tools, not in the prompt** | The server decides *who* the customer is; the model only chooses *which* order to look at. Prompt injection can't widen access. |
 | **Model output treated as untrusted input** | Unknown tools, malformed arguments and invalid values are caught and returned to the model as errors instead of crashing the service. |
 | **Provider router with timeout, fallback and circuit breaker** | Free-tier providers proved unreliable during testing. A slow provider is dropped after 20 seconds and skipped for five minutes. If every provider fails, the customer gets a clear handoff message. See [ADR 0002](decisions/0002-groq-first-with-fallback.md). |
+| **Optional AI gateway** | With two settings, all AI calls go through [Sentinel](https://github.com/suyogkadam1996/sentinel-llm-gateway), which hides private details, refuses attacks and tracks costs. It is then the only provider, because a direct backup would go around the protection. See [ADR 0009](decisions/0009-ai-gateway.md). |
 | **OpenAI-compatible API for all providers** | Changing or reordering providers is a configuration change, not a code change. |
 | **PostgreSQL with pgvector** | One database for both business data and document search; no separate vector database to run. |
 | **Retrieval as a tool the agent calls** | The agent decides when a question needs policy information and can combine it with order data ("can I still return this order?"). |

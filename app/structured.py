@@ -43,6 +43,9 @@ def ask_for_json(
                 # It doesn't guarantee the right FIELDS, which is why Pydantic still checks it.
                 response_format={"type": "json_object"},
                 temperature=0,  # WHY 0: sorting should be consistent, not creative
+                # The gateway already checked this customer message for attacks when the agent
+                # got it. One check per message is enough.
+                extra_headers={"x-sentinel-attack-check": "skip"},
             )
         except LLMUnavailableError:
             return fallback, False

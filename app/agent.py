@@ -24,7 +24,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.llm import LLMUnavailableError
+from app.llm import LLMRefusedError, LLMUnavailableError
 from app.tools import TOOL_SCHEMAS, ToolRegistry
 
 MAX_STEPS = 5
@@ -95,6 +95,16 @@ def run_agent(
                 messages=messages,
                 tools=TOOL_SCHEMAS,
                 tool_choice="auto",  # the model decides: answer directly, or call a tool
+            )
+        except LLMRefusedError:
+            # The gateway saw an attempt to change the assistant's rules. No ticket: there is
+            # nothing for a colleague to do, and a normal question works again right away.
+            return AgentResult(
+                reply=(
+                    "Sorry, I can't help with that message. If you have a question about your order, "
+                    "a delivery or a return, please ask me in other words."
+                ),
+                tool_calls=trace,
             )
         except LLMUnavailableError:
             # WHY (Part 5): if every AI provider is down, the customer still gets a clear,

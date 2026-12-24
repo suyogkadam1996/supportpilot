@@ -27,6 +27,8 @@ class Provider:
     base_url: str
     model: str
     api_key: str
+    # A gateway needs more time: it may try several AI models before it answers.
+    timeout_seconds: float | None = None  # None = use the normal timeout
 
 
 # Every provider here speaks the OpenAI format, so the same code works with all of them.
@@ -59,7 +61,30 @@ def get_settings() -> Settings:
     )
 
 
+# Our own AI gateway (https://github.com/suyogkadam1996/sentinel-llm-gateway).
+GATEWAY = "sentinel"
+GATEWAY_TIMEOUT_SECONDS = 50
+
+
+def _load_gateway() -> Provider | None:
+    """The gateway, if SENTINEL_URL and SENTINEL_API_KEY are set."""
+    url, key = os.getenv("SENTINEL_URL", "").strip(), os.getenv("SENTINEL_API_KEY", "").strip()
+    if not url or not key:
+        return None
+    return Provider(
+        name=GATEWAY, base_url=url, model=os.getenv("SENTINEL_MODEL", "auto"), api_key=key,
+        timeout_seconds=GATEWAY_TIMEOUT_SECONDS,
+    )
+
+
 def _load_providers() -> list[Provider]:
+    # WHY the gateway is the ONLY provider when it is used: it hides private details, refuses attacks
+    # and limits costs. A direct backup would go around all of that at the worst moment.
+    # The gateway has its own backups. See docs/decisions/0009-ai-gateway.md.
+    gateway = _load_gateway()
+    if gateway:
+        return [gateway]
+
     providers = []
     for name in os.getenv("LLM_PROVIDERS", DEFAULT_ORDER).split(","):
         name = name.strip().lower()

@@ -61,8 +61,9 @@ The end-to-end figures come from a labelled set of 50 conversations; in the firs
 - **Provider-independent model access,** with timeouts, fallback and a circuit breaker, after the free tier proved unreliable. ([ADR 0002](docs/decisions/0002-groq-first-with-fallback.md))
 - **One PostgreSQL database for data and search** (pgvector), with a small local embedding model, so documents never leave the system. ([ADR 0003](docs/decisions/0003-rag-design.md))
 - **The agent loop is written directly,** without a framework, so every step is visible and testable.
+- **Optional AI gateway:** all AI calls can go through [Sentinel](https://github.com/suyogkadam1996/sentinel-llm-gateway), which hides private details, refuses attacks and tracks costs. ([ADR 0009](docs/decisions/0009-ai-gateway.md))
 
-All eight decision records, with their trade-offs, are in [docs/decisions](docs/decisions).
+All nine decision records, with their trade-offs, are in [docs/decisions](docs/decisions).
 
 ## Tech stack
 

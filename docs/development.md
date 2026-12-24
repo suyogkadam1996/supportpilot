@@ -58,7 +58,19 @@ The server offers `lookup_order`, `list_customer_orders`, `search_policies`, `li
 python -m pytest
 ```
 
-77 tests, run on every push by GitHub Actions. They use a scripted model, so they're fast, free and repeatable. They cover the agent loop, access control, the provider router, document search, customer memory, the MCP server, sign-in and tokens, the web app (with Streamlit's test runner), answer checking and triage.
+82 tests, run on every push by GitHub Actions. They use a scripted model, so they're fast, free and repeatable. They cover the agent loop, access control, the provider router, document search, customer memory, the MCP server, sign-in and tokens, the web app (with Streamlit's test runner), answer checking and triage.
+
+## Use the Sentinel gateway
+
+```bash
+bash scripts/start_sentinel.sh      # first terminal: starts Sentinel on port 8000 and leaves it running
+streamlit run ui/app.py             # second terminal
+```
+
+The first run downloads [Sentinel](https://github.com/suyogkadam1996/sentinel-llm-gateway) next to this
+folder and saves its address and an app key in `.env`. "Behind the scenes" in the web app then shows
+`sentinel` as the provider. To go back, delete the two `SENTINEL_` lines from `.env`.
+See [ADR 0009](decisions/0009-ai-gateway.md).
 
 ## Evaluate
 

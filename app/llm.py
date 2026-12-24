@@ -21,7 +21,7 @@ from typing import Any, Callable
 import openai
 from openai import OpenAI
 
-from app.config import Provider
+from app.config import GATEWAY, Provider
 
 # Errors that mean "this provider has a problem right now, try another one".
 # WHY these: timeouts and connection drops (no answer), 429 (rate limit used up),
@@ -47,6 +47,10 @@ class LLMUnavailableError(Exception):
     """Every provider failed. The agent turns this into a polite "a human will help you" reply."""
 
 
+class LLMRefusedError(LLMUnavailableError):
+    """The gateway refused this message as an attack. No other AI may be asked."""
+
+
 class LLMRouter:
     def __init__(
         self,
@@ -66,12 +70,14 @@ class LLMRouter:
         self._cooldown_until: dict[str, float] = {}
         self.last_provider: str | None = None  # which provider answered last (shown in the chat)
         factory = client_factory or _make_openai_client
-        self._clients = {p.name: factory(p, timeout_seconds) for p in providers}
+        self._clients = {p.name: factory(p, p.timeout_seconds or timeout_seconds) for p in providers}
         # Same shape as the OpenAI client, so the agent can't tell the difference.
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
 
     def _create(self, *, messages: list[dict[str, Any]], **kwargs: Any) -> Any:
         kwargs.pop("model", None)  # each provider uses its own model name from settings
+        # Headers are notes for our gateway. Other providers don't get them.
+        gateway_headers = kwargs.pop("extra_headers", None)
         errors = []
         now = self._clock()
         for provider in self.providers:
@@ -87,10 +93,15 @@ class LLMRouter:
 
             for _attempt in range(1 + BAD_REQUEST_RETRIES):
                 try:
+                    extra = {"extra_headers": gateway_headers} if gateway_headers and provider.name == GATEWAY else {}
                     response = self._clients[provider.name].chat.completions.create(
-                        model=provider.model, messages=to_send, **kwargs
+                        model=provider.model, messages=to_send, **kwargs, **extra
                     )
                 except openai.BadRequestError as exc:
+                    # The gateway's safety check said no. Asking again, or asking another AI,
+                    # would go around the protection.
+                    if _error_detail(exc) == "attack_blocked":
+                        raise LLMRefusedError("The gateway refused this message.") from exc
                     # A 400 means THIS request failed, not the provider. With Groq it's usually
                     # "tool_use_failed": the model wrote a broken tool call. Asking again usually
                     # works, so retry once, then try the next provider, without a cooldown
@@ -99,7 +110,10 @@ class LLMRouter:
                     continue
                 except SWITCHABLE_ERRORS as exc:
                     # 2. FALLBACK: remember the failure and move on to the next provider.
-                    self._cooldown_until[provider.name] = now + self.cooldown_seconds
+                    # WHY no cooldown for a single provider: there is nothing to switch to, so
+                    # skipping it would only turn a short problem into a long one.
+                    if len(self.providers) > 1:
+                        self._cooldown_until[provider.name] = now + self.cooldown_seconds
                     errors.append(f"{provider.name}: {type(exc).__name__}")
                     break
 
